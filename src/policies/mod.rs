@@ -1,3 +1,5 @@
+use std::future::Future;
+
 use laravel::auth::{Access, policy};
 use laravel::str::Uuid;
 
@@ -51,34 +53,43 @@ impl OrganizationAction {
     }
 }
 
-/// Policy authorizer governing built-in tenant actions across services and Laravel policies.
+/// Policy authorizer governing built-in organization actions across services and Laravel policies.
 ///
-/// Implement this trait (optionally delegating to [`DefaultOrganizationAuthorizer`] to extend default
-/// `owner` / `admin` rules) and register it via `app.organizations().authorizer(...)`:
+/// Implement this trait with plain `async fn` (optionally delegating to
+/// [`DefaultOrganizationAuthorizer`] to extend default `owner` / `admin` rules) and register it
+/// via `app.organizations().authorizer(...)`:
 ///
 /// ```no_run
 /// # use laravel::auth::Access;
 /// # use laravel_rust_organization::{
-/// #     BoxFuture, DefaultOrganizationAuthorizer, Member, OrganizationAction, OrganizationAuthorizer,
+/// #     DefaultOrganizationAuthorizer, Member, OrganizationAction, OrganizationAuthorizer,
 /// # };
 /// pub struct AppOrganizationAuthorizer;
 ///
 /// impl OrganizationAuthorizer for AppOrganizationAuthorizer {
-///     fn authorize<'a>(
-///         &'a self,
-///         member: &'a Member,
+///     async fn authorize(
+///         &self,
+///         member: &Member,
 ///         action: OrganizationAction,
-///     ) -> BoxFuture<'a, laravel::Result<Access>> {
-///         Box::pin(async move {
-///             if action == OrganizationAction::OrganizationUpdate && member.has_role("billing") {
-///                 return Ok(Access::allow());
-///             }
-///             DefaultOrganizationAuthorizer.authorize(member, action).await
-///         })
+///     ) -> laravel::Result<Access> {
+///         if action == OrganizationAction::OrganizationUpdate && member.has_role("billing") {
+///             return Ok(Access::allow());
+///         }
+///         DefaultOrganizationAuthorizer.authorize(member, action).await
 ///     }
 /// }
 /// ```
 pub trait OrganizationAuthorizer: Send + Sync + 'static {
+    fn authorize(
+        &self,
+        member: &Member,
+        action: OrganizationAction,
+    ) -> impl Future<Output = laravel::Result<Access>> + Send;
+}
+
+/// Internal type-erased wrapper so [`OrganizationRegistry`] can store any
+/// [`OrganizationAuthorizer`] without exposing `BoxFuture` in the public API.
+pub(crate) trait ErasedOrganizationAuthorizer: Send + Sync + 'static {
     fn authorize<'a>(
         &'a self,
         member: &'a Member,
@@ -86,7 +97,17 @@ pub trait OrganizationAuthorizer: Send + Sync + 'static {
     ) -> BoxFuture<'a, laravel::Result<Access>>;
 }
 
-/// Default policy rules for built-in tenant actions:
+impl<T: OrganizationAuthorizer> ErasedOrganizationAuthorizer for T {
+    fn authorize<'a>(
+        &'a self,
+        member: &'a Member,
+        action: OrganizationAction,
+    ) -> BoxFuture<'a, laravel::Result<Access>> {
+        Box::pin(OrganizationAuthorizer::authorize(self, member, action))
+    }
+}
+
+/// Default policy rules for built-in organization actions:
 ///
 /// - `owner` is allowed every [`OrganizationAction`].
 /// - `admin` is allowed every [`OrganizationAction`] except [`OrganizationAction::OrganizationDelete`].
@@ -96,28 +117,26 @@ pub trait OrganizationAuthorizer: Send + Sync + 'static {
 pub struct DefaultOrganizationAuthorizer;
 
 impl OrganizationAuthorizer for DefaultOrganizationAuthorizer {
-    fn authorize<'a>(
-        &'a self,
-        member: &'a Member,
+    async fn authorize(
+        &self,
+        member: &Member,
         action: OrganizationAction,
-    ) -> BoxFuture<'a, laravel::Result<Access>> {
-        Box::pin(async move {
-            let (resource, act) = action.resource_action();
-            let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-            let config = laravel::config();
-            let org_config = config.section::<OrganizationConfig>();
-            let required = PermissionRequest::one(resource, act).into_map();
+    ) -> laravel::Result<Access> {
+        let (resource, act) = action.resource_action();
+        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
+        let config = laravel::config();
+        let org_config = config.section::<OrganizationConfig>();
+        let required = PermissionRequest::one(resource, act).into_map();
 
-            if member_has_permission(registry.access_control_ref(), org_config, member, &required)
-                .await?
-            {
-                Ok(Access::allow())
-            } else {
-                Ok(Access::deny(format!(
-                    "Missing required permission `{resource}:{act}`."
-                )))
-            }
-        })
+        if member_has_permission(registry.access_control_ref(), org_config, member, &required)
+            .await?
+        {
+            Ok(Access::allow())
+        } else {
+            Ok(Access::deny(format!(
+                "Missing required permission `{resource}:{act}`."
+            )))
+        }
     }
 }
 
@@ -127,7 +146,7 @@ pub async fn authorize_member_action(
     action: OrganizationAction,
 ) -> laravel::Result<Access> {
     let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-    registry.authorizer_ref().authorize(member, action).await
+    registry.authorize(member, action).await
 }
 
 /// Authorization policy for [`Organization`] operations.

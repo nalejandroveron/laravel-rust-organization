@@ -145,7 +145,7 @@ impl InvitationManager {
         };
 
         for hook in &registry.hooks().before_create_invitation {
-            hook(&mut hook_data, &org).await?;
+            hook_data = hook(hook_data, org.clone()).await?;
         }
 
         let email = normalize_email(&hook_data.email);
@@ -278,9 +278,7 @@ impl InvitationManager {
         })
         .await?;
 
-        let url = registry
-            .invitation_url_builder()
-            .map(|builder| builder(&org, &invitation, &plaintext_token));
+        let url = registry.build_invitation_url(&org, &invitation, &plaintext_token);
         let expires_in_hours = (org_config.invitation_expires_in_secs / 3600).max(1);
 
         if let Some(custom_sender) = &registry.hooks().send_invitation_email {
@@ -413,7 +411,7 @@ impl InvitationManager {
         };
 
         for hook in &registry.hooks().before_accept_invitation {
-            hook(&invitation, &org).await?;
+            hook(invitation.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<(Invitation, Member)> {
@@ -495,7 +493,7 @@ impl InvitationManager {
         }
 
         for hook in &registry.hooks().before_reject_invitation {
-            hook(&invitation, &org).await?;
+            hook(invitation.clone(), org.clone()).await?;
         }
 
         let user_id = user.organization_user_id();
@@ -535,7 +533,7 @@ impl InvitationManager {
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         for hook in &registry.hooks().before_cancel_invitation {
-            hook(&invitation, &org).await?;
+            hook(invitation.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<Invitation> {

@@ -180,7 +180,7 @@ impl MemberManager {
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
 
         for hook in &registry.hooks().before_add_member {
-            hook(&mut input, &org).await?;
+            input = hook(input, org.clone()).await?;
         }
 
         let formatted_roles = format_roles(&input.roles);
@@ -305,7 +305,7 @@ impl MemberManager {
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         for hook in &registry.hooks().before_update_member_role {
-            hook(&target, &mut roles, &org).await?;
+            roles = hook(target.clone(), roles, org.clone()).await?;
         }
 
         let formatted_roles = format_roles(&roles);
@@ -397,7 +397,7 @@ impl MemberManager {
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         for hook in &registry.hooks().before_remove_member {
-            hook(&member, &org).await?;
+            hook(member.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<Member> {
@@ -431,7 +431,7 @@ impl MemberManager {
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         for hook in &registry.hooks().before_remove_member {
-            hook(&member, &org).await?;
+            hook(member.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<Member> {

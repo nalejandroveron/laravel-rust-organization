@@ -57,7 +57,7 @@ impl TeamManager {
 
         let mut team_name = name.into();
         for hook in &registry.hooks().before_create_team {
-            hook(&mut team_name, &org).await?;
+            team_name = hook(team_name, org.clone()).await?;
         }
         let team_name = team_name.trim().to_owned();
 
@@ -123,7 +123,7 @@ impl TeamManager {
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         let mut new_name = name.into();
         for hook in &registry.hooks().before_update_team {
-            hook(&mut new_name, &team, &org).await?;
+            new_name = hook(new_name, team.clone(), org.clone()).await?;
         }
         let new_name = new_name.trim().to_owned();
 
@@ -171,7 +171,7 @@ impl TeamManager {
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         for hook in &registry.hooks().before_delete_team {
-            hook(&team, &org).await?;
+            hook(team.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<Team> {
@@ -303,7 +303,7 @@ impl TeamManager {
         }
 
         for hook in &registry.hooks().before_add_team_member {
-            hook(&team, &target_user_id, &org).await?;
+            hook(team.clone(), target_user_id.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<TeamMember> {
@@ -351,7 +351,7 @@ impl TeamManager {
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         for hook in &registry.hooks().before_remove_team_member {
-            hook(&tm, &team, &org).await?;
+            hook(tm.clone(), team.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<TeamMember> {

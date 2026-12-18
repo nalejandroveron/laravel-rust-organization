@@ -8,8 +8,8 @@ use laravel::time::Timestamp;
 use crate::mail::InvitationMailData;
 use crate::models::{Invitation, Member, Organization, Team, TeamMember};
 
-/// Boxed `Send` future used by async hook and dynamic limit callbacks.
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+/// Internal boxed `Send` future used for type-erased callbacks and traits.
+pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Mutable payload passed to `before_create_organization` hooks.
 #[derive(Clone, Debug)]
@@ -127,129 +127,109 @@ pub struct CreateInvitationHookData {
     pub expires_at: Timestamp,
 }
 
-// Callback type aliases
-pub type OrgLimitFn =
+// Internal erased callback type aliases
+pub(crate) type OrgLimitFn =
     Arc<dyn Fn(String) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
-pub type MembershipLimitFn =
+pub(crate) type MembershipLimitFn =
     Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
-pub type InvitationLimitFn = Arc<
+pub(crate) type InvitationLimitFn = Arc<
     dyn Fn(String, Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync,
 >;
-pub type TeamLimitFn =
+pub(crate) type TeamLimitFn =
     Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
-pub type TeamMemberLimitFn = Arc<
+pub(crate) type TeamMemberLimitFn = Arc<
     dyn Fn(Organization, Team) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync,
 >;
-pub type RoleLimitFn =
+pub(crate) type RoleLimitFn =
     Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
-pub type InitialActiveOrgFn =
+pub(crate) type InitialActiveOrgFn =
     Arc<dyn Fn(String) -> BoxFuture<'static, laravel::Result<Option<Uuid>>> + Send + Sync>;
-pub type SendInvitationEmailFn =
+pub(crate) type SendInvitationEmailFn =
     Arc<dyn Fn(InvitationMailData) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync>;
 
-pub type BeforeCreateOrgHook = Arc<
-    dyn for<'a> Fn(&'a mut CreateOrganizationInput, &'a str) -> BoxFuture<'a, laravel::Result<()>>
+pub(crate) type BeforeCreateOrgHook = Arc<
+    dyn Fn(
+            CreateOrganizationInput,
+            String,
+        ) -> BoxFuture<'static, laravel::Result<CreateOrganizationInput>>
         + Send
         + Sync,
 >;
-pub type BeforeUpdateOrgHook = Arc<
-    dyn for<'a> Fn(
-            &'a mut UpdateOrganizationInput,
-            &'a Organization,
-            &'a Member,
-        ) -> BoxFuture<'a, laravel::Result<()>>
+pub(crate) type BeforeUpdateOrgHook = Arc<
+    dyn Fn(
+            UpdateOrganizationInput,
+            Organization,
+            Member,
+        ) -> BoxFuture<'static, laravel::Result<UpdateOrganizationInput>>
         + Send
         + Sync,
 >;
-pub type BeforeDeleteOrgHook = Arc<
-    dyn for<'a> Fn(&'a Organization, &'a Member) -> BoxFuture<'a, laravel::Result<()>>
+pub(crate) type BeforeDeleteOrgHook =
+    Arc<dyn Fn(Organization, Member) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync>;
+pub(crate) type BeforeAddMemberHook = Arc<
+    dyn Fn(AddMemberInput, Organization) -> BoxFuture<'static, laravel::Result<AddMemberInput>>
         + Send
         + Sync,
 >;
-pub type BeforeAddMemberHook = Arc<
-    dyn for<'a> Fn(&'a mut AddMemberInput, &'a Organization) -> BoxFuture<'a, laravel::Result<()>>
+pub(crate) type BeforeRemoveMemberHook =
+    Arc<dyn Fn(Member, Organization) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync>;
+pub(crate) type BeforeUpdateMemberRoleHook = Arc<
+    dyn Fn(Member, Vec<String>, Organization) -> BoxFuture<'static, laravel::Result<Vec<String>>>
         + Send
         + Sync,
 >;
-pub type BeforeRemoveMemberHook = Arc<
-    dyn for<'a> Fn(&'a Member, &'a Organization) -> BoxFuture<'a, laravel::Result<()>>
+pub(crate) type BeforeCreateInvitationHook = Arc<
+    dyn Fn(
+            CreateInvitationHookData,
+            Organization,
+        ) -> BoxFuture<'static, laravel::Result<CreateInvitationHookData>>
         + Send
         + Sync,
 >;
-pub type BeforeUpdateMemberRoleHook = Arc<
-    dyn for<'a> Fn(
-            &'a Member,
-            &'a mut Vec<String>,
-            &'a Organization,
-        ) -> BoxFuture<'a, laravel::Result<()>>
-        + Send
-        + Sync,
+pub(crate) type BeforeInvitationActionHook =
+    Arc<dyn Fn(Invitation, Organization) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync>;
+pub(crate) type BeforeCreateTeamHook =
+    Arc<dyn Fn(String, Organization) -> BoxFuture<'static, laravel::Result<String>> + Send + Sync>;
+pub(crate) type BeforeUpdateTeamHook = Arc<
+    dyn Fn(String, Team, Organization) -> BoxFuture<'static, laravel::Result<String>> + Send + Sync,
 >;
-pub type BeforeCreateInvitationHook = Arc<
-    dyn for<'a> Fn(
-            &'a mut CreateInvitationHookData,
-            &'a Organization,
-        ) -> BoxFuture<'a, laravel::Result<()>>
-        + Send
-        + Sync,
+pub(crate) type BeforeDeleteTeamHook =
+    Arc<dyn Fn(Team, Organization) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync>;
+pub(crate) type BeforeAddTeamMemberHook = Arc<
+    dyn Fn(Team, String, Organization) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync,
 >;
-pub type BeforeInvitationActionHook = Arc<
-    dyn for<'a> Fn(&'a Invitation, &'a Organization) -> BoxFuture<'a, laravel::Result<()>>
-        + Send
-        + Sync,
->;
-pub type BeforeCreateTeamHook = Arc<
-    dyn for<'a> Fn(&'a mut String, &'a Organization) -> BoxFuture<'a, laravel::Result<()>>
-        + Send
-        + Sync,
->;
-pub type BeforeUpdateTeamHook = Arc<
-    dyn for<'a> Fn(&'a mut String, &'a Team, &'a Organization) -> BoxFuture<'a, laravel::Result<()>>
-        + Send
-        + Sync,
->;
-pub type BeforeDeleteTeamHook = Arc<
-    dyn for<'a> Fn(&'a Team, &'a Organization) -> BoxFuture<'a, laravel::Result<()>> + Send + Sync,
->;
-pub type BeforeAddTeamMemberHook = Arc<
-    dyn for<'a> Fn(&'a Team, &'a str, &'a Organization) -> BoxFuture<'a, laravel::Result<()>>
-        + Send
-        + Sync,
->;
-pub type BeforeRemoveTeamMemberHook = Arc<
-    dyn for<'a> Fn(&'a TeamMember, &'a Team, &'a Organization) -> BoxFuture<'a, laravel::Result<()>>
-        + Send
-        + Sync,
+pub(crate) type BeforeRemoveTeamMemberHook = Arc<
+    dyn Fn(TeamMember, Team, Organization) -> BoxFuture<'static, laravel::Result<()>> + Send + Sync,
 >;
 
 /// Collection of dynamic limit resolvers and `before_*` lifecycle hooks registered on
 /// [`OrganizationRegistry`](crate::OrganizationRegistry).
 #[derive(Clone, Default)]
-pub struct OrganizationHooks {
-    pub organization_limit: Option<OrgLimitFn>,
-    pub membership_limit: Option<MembershipLimitFn>,
-    pub invitation_limit: Option<InvitationLimitFn>,
-    pub maximum_teams: Option<TeamLimitFn>,
-    pub maximum_members_per_team: Option<TeamMemberLimitFn>,
-    pub maximum_roles_per_organization: Option<RoleLimitFn>,
-    pub initial_active_organization: Option<InitialActiveOrgFn>,
-    pub send_invitation_email: Option<SendInvitationEmailFn>,
+pub(crate) struct OrganizationHooks {
+    pub(crate) organization_limit: Option<OrgLimitFn>,
+    pub(crate) membership_limit: Option<MembershipLimitFn>,
+    pub(crate) invitation_limit: Option<InvitationLimitFn>,
+    pub(crate) maximum_teams: Option<TeamLimitFn>,
+    pub(crate) maximum_members_per_team: Option<TeamMemberLimitFn>,
+    pub(crate) maximum_roles_per_organization: Option<RoleLimitFn>,
+    pub(crate) initial_active_organization: Option<InitialActiveOrgFn>,
+    pub(crate) send_invitation_email: Option<SendInvitationEmailFn>,
 
-    pub before_create_organization: Vec<BeforeCreateOrgHook>,
-    pub before_update_organization: Vec<BeforeUpdateOrgHook>,
-    pub before_delete_organization: Vec<BeforeDeleteOrgHook>,
-    pub before_add_member: Vec<BeforeAddMemberHook>,
-    pub before_remove_member: Vec<BeforeRemoveMemberHook>,
-    pub before_update_member_role: Vec<BeforeUpdateMemberRoleHook>,
-    pub before_create_invitation: Vec<BeforeCreateInvitationHook>,
-    pub before_accept_invitation: Vec<BeforeInvitationActionHook>,
-    pub before_reject_invitation: Vec<BeforeInvitationActionHook>,
-    pub before_cancel_invitation: Vec<BeforeInvitationActionHook>,
-    pub before_create_team: Vec<BeforeCreateTeamHook>,
-    pub before_update_team: Vec<BeforeUpdateTeamHook>,
-    pub before_delete_team: Vec<BeforeDeleteTeamHook>,
-    pub before_add_team_member: Vec<BeforeAddTeamMemberHook>,
-    pub before_remove_team_member: Vec<BeforeRemoveTeamMemberHook>,
+    pub(crate) before_create_organization: Vec<BeforeCreateOrgHook>,
+    pub(crate) before_update_organization: Vec<BeforeUpdateOrgHook>,
+    pub(crate) before_delete_organization: Vec<BeforeDeleteOrgHook>,
+    pub(crate) before_add_member: Vec<BeforeAddMemberHook>,
+    pub(crate) before_remove_member: Vec<BeforeRemoveMemberHook>,
+    pub(crate) before_update_member_role: Vec<BeforeUpdateMemberRoleHook>,
+    pub(crate) before_create_invitation: Vec<BeforeCreateInvitationHook>,
+    pub(crate) before_accept_invitation: Vec<BeforeInvitationActionHook>,
+    pub(crate) before_reject_invitation: Vec<BeforeInvitationActionHook>,
+    pub(crate) before_cancel_invitation: Vec<BeforeInvitationActionHook>,
+    pub(crate) before_create_team: Vec<BeforeCreateTeamHook>,
+    pub(crate) before_update_team: Vec<BeforeUpdateTeamHook>,
+    pub(crate) before_delete_team: Vec<BeforeDeleteTeamHook>,
+    pub(crate) before_add_team_member: Vec<BeforeAddTeamMemberHook>,
+    pub(crate) before_remove_team_member: Vec<BeforeRemoveTeamMemberHook>,
 }
 
 impl std::fmt::Debug for OrganizationHooks {

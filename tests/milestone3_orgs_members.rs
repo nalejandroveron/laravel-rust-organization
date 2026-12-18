@@ -228,17 +228,15 @@ async fn hooks_dynamic_limits_and_events_work_together() -> laravel::Result<()> 
         .with_services(|app| {
             app.organizations()
                 // Reject orgs whose name contains "forbidden" and stamp metadata on others.
-                .before_create_organization(|input, _user_id| {
-                    Box::pin(async move {
-                        if input.name.contains("forbidden") {
-                            return Err(OrganizationError::HookRejected(
-                                "Forbidden organization name".to_owned(),
-                            )
-                            .into());
-                        }
-                        input.metadata = Some(json!({ "stamped_by_hook": true }));
-                        Ok(())
-                    })
+                .before_create_organization(async |mut input, _user_id| {
+                    if input.name.contains("forbidden") {
+                        return Err(OrganizationError::HookRejected(
+                            "Forbidden organization name".to_owned(),
+                        )
+                        .into());
+                    }
+                    input.metadata = Some(json!({ "stamped_by_hook": true }));
+                    Ok(input)
                 })
                 // Dynamic organization limit: max 1 org per user.
                 .organization_limit(|_user_id| async { Ok(Some(1)) });

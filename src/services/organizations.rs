@@ -109,9 +109,9 @@ impl OrganizationManager {
             }
         }
 
-        // 2. Run before_create_organization hooks (may mutate input or reject).
+        // 2. Run before_create_organization hooks (may transform input or reject).
         for hook in &registry.hooks().before_create_organization {
-            hook(&mut input, &user_id).await?;
+            input = hook(input, user_id.clone()).await?;
         }
 
         // 4. Validate and normalize slug after hooks.
@@ -301,7 +301,7 @@ impl OrganizationManager {
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         for hook in &registry.hooks().before_update_organization {
-            hook(&mut input, &org, &member).await?;
+            input = hook(input, org.clone(), member.clone()).await?;
         }
 
         let next_name = input
@@ -367,7 +367,7 @@ impl OrganizationManager {
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         for hook in &registry.hooks().before_delete_organization {
-            hook(&org, &member).await?;
+            hook(org.clone(), member.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<Organization> {

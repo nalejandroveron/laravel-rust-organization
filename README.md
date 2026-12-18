@@ -43,33 +43,30 @@ use laravel::Application;
 use laravel::auth::Access;
 use laravel::mail::{self, Address};
 use laravel_rust_organization::{
-    BoxFuture, DefaultOrganizationAuthorizer, Member, OrganizationAction,
-    OrganizationAuthorizer, OrganizationConfig, OrganizationServiceProvider,
-    RegistersOrganizations,
+    DefaultOrganizationAuthorizer, Member, OrganizationAction, OrganizationAuthorizer,
+    OrganizationConfig, OrganizationServiceProvider, RegistersOrganizations,
 };
 
 pub struct AppOrganizationAuthorizer;
 
 impl OrganizationAuthorizer for AppOrganizationAuthorizer {
-    fn authorize<'a>(
-        &'a self,
-        member: &'a Member,
+    async fn authorize(
+        &self,
+        member: &Member,
         action: OrganizationAction,
-    ) -> BoxFuture<'a, laravel::Result<Access>> {
-        Box::pin(async move {
-            // Extend default roles: let "billing" update organization settings.
-            if action == OrganizationAction::OrganizationUpdate && member.has_role("billing") {
-                return Ok(Access::allow());
-            }
+    ) -> laravel::Result<Access> {
+        // Extend default roles: let "billing" update organization settings.
+        if action == OrganizationAction::OrganizationUpdate && member.has_role("billing") {
+            return Ok(Access::allow());
+        }
 
-            // Tighten default admin behavior: only owners may delete teams.
-            if action == OrganizationAction::TeamDelete && !member.is_owner() {
-                return Ok(Access::deny("Only owners may delete teams."));
-            }
+        // Tighten default admin behavior: only owners may delete teams.
+        if action == OrganizationAction::TeamDelete && !member.is_owner() {
+            return Ok(Access::deny("Only owners may delete teams."));
+        }
 
-            // Inherit default owner/admin + dynamic RBAC rules for everything else.
-            DefaultOrganizationAuthorizer.authorize(member, action).await
-        })
+        // Inherit default owner/admin + dynamic RBAC rules for everything else.
+        DefaultOrganizationAuthorizer.authorize(member, action).await
     }
 }
 
