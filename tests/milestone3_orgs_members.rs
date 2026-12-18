@@ -8,9 +8,8 @@ use laravel_rust_organization::events::{
     MemberRoleUpdated, OrganizationCreated, OrganizationDeleted,
 };
 use laravel_rust_organization::{
-    AddMemberInput, CreateOrganizationInput, ListMembersQuery, Member, MemberManager,
-    OrganizationConfig, OrganizationError, OrganizationManager, RegistersOrganizations,
-    UpdateOrganizationInput,
+    AddMemberInput, CreateOrganizationInput, Member, MemberManager, OrganizationConfig,
+    OrganizationError, OrganizationManager, RegistersOrganizations, UpdateOrganizationInput,
 };
 use serde_json::json;
 
@@ -193,19 +192,12 @@ async fn member_role_escalation_and_last_owner_invariants(app: Application) -> l
     members.leave(&owner, org.id).await?;
     assert!(members.get_member(&owner, org.id).await.is_err());
 
-    // Pagination + role filter check.
+    // SQL pagination + role filter check.
     let only_owners = members
-        .list(
-            &admin,
-            org.id,
-            ListMembersQuery {
-                role_filter: Some("owner".to_owned()),
-                ..Default::default()
-            },
-        )
+        .paginate(&admin, org.id, 10, Some(1), Some("owner"), false)
         .await?;
-    assert_eq!(only_owners.total, 1);
-    assert_eq!(only_owners.members[0].user_id, admin.id.to_string());
+    assert_eq!(only_owners.total(), 1);
+    assert_eq!(only_owners.items()[0].user_id, admin.id.to_string());
 
     // remove_user_from_all cleans up Bob.
     let removed_count = members.remove_user_from_all(&bob.id.to_string()).await?;
@@ -215,7 +207,7 @@ async fn member_role_escalation_and_last_owner_invariants(app: Application) -> l
 }
 
 #[laravel::test]
-async fn hooks_dynamic_limits_and_events_work_together() -> laravel::Result<()> {
+async fn dynamic_limits_and_events_work_together() -> laravel::Result<()> {
     let seen_events = Arc::new(Mutex::new(Vec::<String>::new()));
     let ev_created = seen_events.clone();
     let ev_role = seen_events.clone();
@@ -227,17 +219,6 @@ async fn hooks_dynamic_limits_and_events_work_together() -> laravel::Result<()> 
         })
         .with_services(|app| {
             app.organizations()
-                // Reject orgs whose name contains "forbidden" and stamp metadata on others.
-                .before_create_organization(async |mut input, _user_id| {
-                    if input.name.contains("forbidden") {
-                        return Err(OrganizationError::HookRejected(
-                            "Forbidden organization name".to_owned(),
-                        )
-                        .into());
-                    }
-                    input.metadata = Some(json!({ "stamped_by_hook": true }));
-                    Ok(input)
-                })
                 // Dynamic organization limit: max 1 org per user.
                 .organization_limit(|_user_id| async { Ok(Some(1)) });
         })
@@ -288,24 +269,9 @@ async fn hooks_dynamic_limits_and_events_work_together() -> laravel::Result<()> 
         let orgs = app.resolve::<OrganizationManager>().await;
         let members = app.resolve::<MemberManager>().await;
 
-        // Hook aborts forbidden name.
-        let err = orgs
-            .create(
-                &owner,
-                CreateOrganizationInput::new("a forbidden org", "forb"),
-            )
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            err.downcast_ref::<OrganizationError>(),
-            Some(OrganizationError::HookRejected(_))
-        ));
-
-        // Hook stamps metadata on valid org.
         let (org, _) = orgs
             .create(&owner, CreateOrganizationInput::new("Alpha", "alpha"))
             .await?;
-        assert_eq!(org.metadata, Some(json!({ "stamped_by_hook": true })));
 
         // Dynamic organization_limit blocks 2nd org.
         let err = orgs

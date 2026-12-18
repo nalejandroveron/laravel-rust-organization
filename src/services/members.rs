@@ -3,13 +3,11 @@ use laravel::event;
 use laravel::model::{create, update};
 use laravel::pagination::Paginator;
 use laravel::str::Uuid;
-use serde::Serialize;
 
 use crate::access::{ROLE_OWNER, validate_roles_exist};
 use crate::config::OrganizationConfig;
 use crate::errors::OrganizationError;
 use crate::events::{MemberAdded, MemberLeft, MemberRemoved, MemberRoleUpdated};
-use crate::hooks::AddMemberInput;
 use crate::models::{Member, Team, TeamMember, format_roles, parse_roles};
 use crate::policies::OrganizationAction;
 use crate::registry::OrganizationRegistry;
@@ -17,6 +15,38 @@ use crate::services::organizations::{
     OrganizationIdentifier, find_organization, require_member_action,
 };
 use crate::user::OrganizationUser;
+
+/// Input payload for [`MemberManager::add_member`].
+#[derive(Clone, Debug)]
+pub struct AddMemberInput {
+    pub user_id: String,
+    pub roles: Vec<String>,
+    pub team_id: Option<Uuid>,
+}
+
+impl AddMemberInput {
+    pub fn new(user_id: impl Into<String>, role: impl Into<String>) -> Self {
+        Self {
+            user_id: user_id.into(),
+            roles: vec![role.into()],
+            team_id: None,
+        }
+    }
+
+    pub fn roles<I, S>(mut self, roles: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.roles = roles.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn team_id(mut self, team_id: Uuid) -> Self {
+        self.team_id = Some(team_id);
+        self
+    }
+}
 
 /// Identifies a target member for removal (by `member.id` or `member.user_id`).
 #[derive(Clone, Debug)]
@@ -31,22 +61,6 @@ impl From<Uuid> for MemberIdentifier {
     }
 }
 
-/// Query options for [`MemberManager::list`].
-#[derive(Clone, Debug, Default)]
-pub struct ListMembersQuery {
-    pub limit: Option<u64>,
-    pub offset: Option<u64>,
-    pub role_filter: Option<String>,
-    pub sort_desc: bool,
-}
-
-/// Paginated list of organization members.
-#[derive(Clone, Debug, Serialize)]
-pub struct MemberList {
-    pub members: Vec<Member>,
-    pub total: u64,
-}
-
 /// Service managing organization memberships, roles, limits, last-owner protection, and cleanup.
 #[derive(Clone, Default)]
 pub struct MemberManager;
@@ -56,63 +70,15 @@ impl MemberManager {
         Self
     }
 
-    /// Lists members of `organization_id` with optional role filter, sorting, and pagination.
-    pub async fn list<U: OrganizationUser>(
-        &self,
-        actor: &U,
-        organization_id: Uuid,
-        query: ListMembersQuery,
-    ) -> laravel::Result<MemberList> {
-        let is_member = Member::query()
-            .filter(Member::organization_id.eq(organization_id))
-            .filter(Member::user_id.eq(actor.organization_user_id()))
-            .exists()
-            .await?;
-        if !is_member {
-            return Err(OrganizationError::NotAMember.into());
-        }
-
-        let mut all = if query.sort_desc {
-            Member::query()
-                .filter(Member::organization_id.eq(organization_id))
-                .order_by(Member::created_at.desc())
-                .get()
-                .await?
-        } else {
-            Member::query()
-                .filter(Member::organization_id.eq(organization_id))
-                .order_by(Member::created_at.asc())
-                .get()
-                .await?
-        };
-
-        if let Some(role_filter) = query.role_filter.as_deref() {
-            let trimmed = role_filter.trim();
-            if !trimmed.is_empty() {
-                all.retain(|member| member.has_role(trimmed));
-            }
-        }
-
-        let total = all.len() as u64;
-        let offset = query.offset.unwrap_or(0) as usize;
-        let sliced = match query.limit {
-            Some(limit) => all.into_iter().skip(offset).take(limit as usize).collect(),
-            None => all.into_iter().skip(offset).collect(),
-        };
-
-        Ok(MemberList {
-            members: sliced,
-            total,
-        })
-    }
-
-    /// Paginates members of `organization_id` using Laravel's native SQL [`Paginator<Member>`].
+    /// Paginates members of `organization_id` using Laravel's native SQL [`Paginator<Member>`],
+    /// with optional exact-role filtering and sort order.
     pub async fn paginate<U: OrganizationUser>(
         &self,
         actor: &U,
         organization_id: Uuid,
         per_page: u64,
         page: Option<u64>,
+        role_filter: Option<&str>,
         sort_desc: bool,
     ) -> laravel::Result<Paginator<Member>> {
         let is_member = Member::query()
@@ -124,14 +90,20 @@ impl MemberManager {
             return Err(OrganizationError::NotAMember.into());
         }
 
+        let mut query = Member::query().filter(Member::organization_id.eq(organization_id));
+
+        if let Some(role) = role_filter.map(str::trim).filter(|r| !r.is_empty()) {
+            let role_match = Member::role.eq(role)
+                | Member::role.starts_with(format!("{role},"))
+                | Member::role.ends_with(format!(",{role}"))
+                | Member::role.contains(format!(",{role},"));
+            query = query.filter(role_match);
+        }
+
         let ordered = if sort_desc {
-            Member::query()
-                .filter(Member::organization_id.eq(organization_id))
-                .order_by(Member::created_at.desc())
+            query.order_by(Member::created_at.desc())
         } else {
-            Member::query()
-                .filter(Member::organization_id.eq(organization_id))
-                .order_by(Member::created_at.asc())
+            query.order_by(Member::created_at.asc())
         };
 
         let pending = ordered.paginate(per_page);
@@ -168,20 +140,16 @@ impl MemberManager {
     /// Server-side direct member addition (mirrors Better Auth's server-only `addMember`).
     ///
     /// Validates roles, enforces membership limits (and team member limits if `team_id` is set),
-    /// runs `before_add_member` hooks, and dispatches [`MemberAdded`].
+    /// and dispatches [`MemberAdded`].
     pub async fn add_member(
         &self,
         organization_id: Uuid,
-        mut input: AddMemberInput,
+        input: AddMemberInput,
     ) -> laravel::Result<Member> {
         let org = find_organization(OrganizationIdentifier::Id(organization_id)).await?;
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-
-        for hook in &registry.hooks().before_add_member {
-            input = hook(input, org.clone()).await?;
-        }
 
         let formatted_roles = format_roles(&input.roles);
         let role_refs = parse_roles(&formatted_roles);
@@ -203,7 +171,7 @@ impl MemberManager {
         }
 
         // Enforce membership limit.
-        let limit = match &registry.hooks().membership_limit {
+        let limit = match &registry.resolvers().membership_limit {
             Some(resolver) => resolver(org.clone()).await?,
             None => org_config.membership_limit,
         };
@@ -229,7 +197,7 @@ impl MemberManager {
                 .await?
                 .ok_or(OrganizationError::TeamNotFound)?;
 
-            let team_limit = match &registry.hooks().maximum_members_per_team {
+            let team_limit = match &registry.resolvers().maximum_members_per_team {
                 Some(resolver) => resolver(org.clone(), team.clone()).await?,
                 None => org_config.maximum_members_per_team,
             };
@@ -288,7 +256,7 @@ impl MemberManager {
         actor: &U,
         organization_id: Uuid,
         member_id: Uuid,
-        mut roles: Vec<String>,
+        roles: Vec<String>,
     ) -> laravel::Result<Member> {
         let org = find_organization(OrganizationIdentifier::Id(organization_id)).await?;
         let actor_id = actor.organization_user_id();
@@ -304,10 +272,6 @@ impl MemberManager {
             .ok_or(OrganizationError::MemberNotFound)?;
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        for hook in &registry.hooks().before_update_member_role {
-            roles = hook(target.clone(), roles, org.clone()).await?;
-        }
-
         let formatted_roles = format_roles(&roles);
         let role_refs = parse_roles(&formatted_roles);
         let config = laravel::config();
@@ -395,11 +359,6 @@ impl MemberManager {
             }
         }
 
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        for hook in &registry.hooks().before_remove_member {
-            hook(member.clone(), org.clone()).await?;
-        }
-
         db::transaction(async |_| -> laravel::Result<Member> {
             remove_user_from_org_teams(organization_id, &member.user_id).await?;
             member.clone().delete().await?;
@@ -427,11 +386,6 @@ impl MemberManager {
 
         if member.is_owner() && count_owners(organization_id).await? <= 1 {
             return Err(OrganizationError::LastOwnerCannotBeRemoved.into());
-        }
-
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        for hook in &registry.hooks().before_remove_member {
-            hook(member.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<Member> {
@@ -503,4 +457,20 @@ pub(crate) async fn remove_user_from_org_teams(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_member_input_builder_populates_fields() {
+        let team_id = laravel::str::uuid();
+        let add_member = AddMemberInput::new("user-1", "member")
+            .roles(["admin", "billing"])
+            .team_id(team_id);
+        assert_eq!(add_member.user_id, "user-1");
+        assert_eq!(add_member.roles, vec!["admin", "billing"]);
+        assert_eq!(add_member.team_id, Some(team_id));
+    }
 }

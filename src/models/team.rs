@@ -1,4 +1,3 @@
-use laravel::auth::Authorizable;
 use laravel::feature::{HasFeatures, ScopeKey};
 use laravel::model::{BelongsTo, Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::str::Uuid;
@@ -20,8 +19,6 @@ pub struct Team {
     #[has_many]
     pub members: HasMany<TeamMember>,
 }
-
-impl Authorizable for Team {}
 
 impl HasFeatures for Team {
     fn feature_key(&self) -> ScopeKey {

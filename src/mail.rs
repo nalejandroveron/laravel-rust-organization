@@ -6,24 +6,6 @@ use laravel::view::{data, view};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::models::{Invitation, Organization};
-
-/// Rich invitation payload passed to custom senders registered via
-/// [`OrganizationRegistry::send_invitation_email`](crate::OrganizationRegistry::send_invitation_email).
-#[derive(Clone, Debug)]
-pub struct InvitationMailData {
-    pub organization: Organization,
-    pub invitation: Invitation,
-    /// One-time plaintext acceptance token (never stored in the database).
-    pub token: String,
-    /// Acceptance URL built by `OrganizationRegistry::invitation_url(...)` (if configured).
-    pub url: Option<String>,
-    pub inviter_user_id: String,
-    pub inviter_email: String,
-    pub inviter_name: Option<String>,
-    pub expires_in_hours: u64,
-}
-
 /// Default mailable queued when an organization invitation is created.
 ///
 /// Consuming applications can override the template by placing a file at

@@ -70,9 +70,10 @@ impl<U: OrganizationUser> ServiceProvider for OrganizationServiceProvider<U> {
             .namespace("organization", laravel::embed!("resources/views"));
         register_error_handling(app.errors());
 
-        // Ensure `OrganizationRegistry` is always bound in the container even when the host app
-        // does not call `app.organizations()` explicitly.
-        let _ = app.organizations();
+        // Ensure `OrganizationRegistry` is always bound in the container and knows how to resolve
+        // the authenticated `U: OrganizationUser` from incoming HTTP requests without requiring
+        // route middleware to repeat `<User>`.
+        app.organizations().set_user_id_resolver::<U>();
 
         app.singleton(async |_| Ok(RoleManager::new()));
         app.singleton(async |_| Ok(OrganizationManager::new()));

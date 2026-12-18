@@ -1,17 +1,17 @@
 mod common;
 
 use common::User;
-use laravel::auth::{Access, Authenticate, Authorizable};
+use laravel::auth::{Access, Authenticate};
 use laravel::prelude::*;
 use laravel::testing::prelude::*;
 use laravel_rust_organization::{
-    ActiveContext, ActiveMember, ActiveOrganization, ActiveOrganizationManager, ActiveTeam,
-    AddMemberInput, CreateInvitationInput, CreateOrganizationInput, Invitation, InvitationManager,
-    InvitationPolicy, InvitationStatus, ListMembersQuery, Member, MemberAccessPolicy,
-    MemberManager, MemberPolicy, OrganizationConfig, OrganizationIdentifier, OrganizationManager,
+    ActiveMember, ActiveOrganization, ActiveOrganizationManager, ActiveTeam, AddMemberInput,
+    CreateInvitationInput, CreateOrganizationInput, Invitation, InvitationManager,
+    InvitationPolicy, InvitationStatus, Member, MemberManager, MemberPolicy, OrganizationAction,
+    OrganizationConfig, OrganizationContext, OrganizationIdentifier, OrganizationManager,
     OrganizationPolicy, OrganizationRole, OrganizationRolePolicy, PermissionRequest,
     RequireActiveOrganization, ResolveOrganization, RoleManager, Team, TeamManager, TeamPolicy,
-    hash_invitation_token,
+    authorize_member_action, hash_invitation_token,
 };
 use serde_json::json;
 
@@ -145,57 +145,33 @@ async fn all_six_policies_cover_disabled_guards_roles_and_outsider_404(
     assert_forbidden(&OrganizationRolePolicy::update(&owner, &dyn_role).await?);
     assert_forbidden(&OrganizationRolePolicy::delete(&owner, &dyn_role).await?);
 
-    // MemberAccessPolicy (Authorizable on Member)
+    // authorize_member_action & Member::has_permission checks
     assert!(
-        owner_member
-            .can(MemberAccessPolicy::update_organization, ())
+        authorize_member_action(&owner_member, OrganizationAction::OrganizationUpdate)
             .await?
+            .allowed()
     );
     assert!(
-        owner_member
-            .can(MemberAccessPolicy::delete_organization, ())
+        authorize_member_action(&owner_member, OrganizationAction::OrganizationDelete)
             .await?
+            .allowed()
     );
     assert!(
-        admin_member
-            .can(MemberAccessPolicy::update_organization, ())
+        authorize_member_action(&admin_member, OrganizationAction::OrganizationUpdate)
             .await?
+            .allowed()
     );
     assert!(
-        !admin_member
-            .can(MemberAccessPolicy::delete_organization, ())
+        !authorize_member_action(&admin_member, OrganizationAction::OrganizationDelete)
             .await?
+            .allowed()
     );
-    assert!(
-        admin_member
-            .can(MemberAccessPolicy::manage_members, ())
-            .await?
-    );
-    assert!(
-        admin_member
-            .can(MemberAccessPolicy::create_invitation, ())
-            .await?
-    );
-    assert!(
-        admin_member
-            .can(MemberAccessPolicy::cancel_invitation, ())
-            .await?
-    );
-    assert!(
-        admin_member
-            .can(MemberAccessPolicy::manage_teams, ())
-            .await?
-    );
-    assert!(
-        admin_member
-            .can(MemberAccessPolicy::manage_roles, ())
-            .await?
-    );
-    assert!(
-        !regular_member
-            .can(MemberAccessPolicy::manage_members, ())
-            .await?
-    );
+    assert!(admin_member.has_permission("member", "update").await?);
+    assert!(admin_member.has_permission("invitation", "create").await?);
+    assert!(admin_member.has_permission("invitation", "cancel").await?);
+    assert!(admin_member.has_permission("team", "update").await?);
+    assert!(admin_member.has_permission("ac", "update").await?);
+    assert!(!regular_member.has_permission("member", "update").await?);
 
     Ok(())
 }
@@ -278,7 +254,7 @@ async fn team_and_role_policies_allow_when_enabled() -> laravel::Result<()> {
 }
 
 async fn optional_extractors_handler(
-    tenant: Option<ActiveContext>,
+    tenant: Option<OrganizationContext>,
     org: Option<ActiveOrganization>,
     member: Option<ActiveMember>,
     team: Option<ActiveTeam>,
@@ -310,17 +286,17 @@ async fn extractors_guest_passthrough_header_errors_and_html_fallback() -> larav
                 // Public route with ResolveOrganization passes guests through with None extractors.
                 route
                     .get("/public-optional", optional_extractors_handler)
-                    .middleware(ResolveOrganization::<User>::new());
+                    .middleware(ResolveOrganization);
 
                 // Route with RequireActiveOrganization (without Authenticate) returns 401 for guests.
                 route
                     .get("/protected-org", require_org_handler)
-                    .middleware(RequireActiveOrganization::<User>::new());
+                    .middleware(RequireActiveOrganization);
 
                 route.middleware(Authenticate).group(|route| {
                     route
                         .get("/team-required", require_team_extractor)
-                        .middleware(RequireActiveOrganization::<User>::new());
+                        .middleware(RequireActiveOrganization);
                 });
             });
         })
@@ -524,34 +500,18 @@ async fn session_cleanup_full_org_member_queries_remove_all_and_factories() -> l
             let full_member = orgs.get_full(&member, org.id).await?;
             assert!(full_member.invitations.is_empty());
 
-            // MemberManager::list with role_filter, sort_desc, offset & limit, plus get_member_role.
+            // MemberManager::paginate with role_filter, sort_desc, and SQL pagination, plus get_member_role.
             let admins_only = members
-                .list(
-                    &owner,
-                    org.id,
-                    ListMembersQuery {
-                        role_filter: Some("admin".into()),
-                        ..Default::default()
-                    },
-                )
+                .paginate(&owner, org.id, 10, Some(1), Some("admin"), false)
                 .await?;
-            assert_eq!(admins_only.total, 1);
-            assert_eq!(admins_only.members[0].user_id, admin.id.to_string());
+            assert_eq!(admins_only.total(), 1);
+            assert_eq!(admins_only.items()[0].user_id, admin.id.to_string());
 
             let paged = members
-                .list(
-                    &owner,
-                    org.id,
-                    ListMembersQuery {
-                        limit: Some(1),
-                        offset: Some(1),
-                        sort_desc: true,
-                        role_filter: None,
-                    },
-                )
+                .paginate(&owner, org.id, 1, Some(2), None, true)
                 .await?;
-            assert_eq!(paged.total, 3);
-            assert_eq!(paged.members.len(), 1);
+            assert_eq!(paged.total(), 3);
+            assert_eq!(paged.items().len(), 1);
 
             assert_eq!(
                 members.get_member_role(&admin, org.id).await?,

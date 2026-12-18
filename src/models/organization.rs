@@ -1,4 +1,3 @@
-use laravel::auth::Authorizable;
 use laravel::feature::{HasFeatures, ScopeKey};
 use laravel::model::{Faker, HasMany, IntoCreate, create, factory, model};
 use laravel::str::Uuid;
@@ -26,8 +25,6 @@ pub struct Organization {
     #[has_many]
     pub roles: HasMany<OrganizationRole>,
 }
-
-impl Authorizable for Organization {}
 
 impl HasFeatures for Organization {
     fn feature_key(&self) -> ScopeKey {

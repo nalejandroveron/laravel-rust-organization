@@ -1,17 +1,14 @@
-use std::future::Future;
-
-use laravel::auth::{Access, policy};
+use laravel::auth::Access;
 use laravel::str::Uuid;
 
 use crate::access::{PermissionRequest, member_has_permission};
 use crate::config::OrganizationConfig;
-use crate::hooks::BoxFuture;
 use crate::models::{Invitation, Member, Organization, OrganizationRole, Team};
 use crate::registry::OrganizationRegistry;
 use crate::user::OrganizationUser;
 
-/// Built-in tenant management actions evaluated by [`OrganizationAuthorizer`], package policies, and
-/// package services.
+/// Built-in tenant management actions evaluated against [`AccessControl`](crate::AccessControl)
+/// by package policies and package services.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OrganizationAction {
     OrganizationUpdate,
@@ -53,100 +50,25 @@ impl OrganizationAction {
     }
 }
 
-/// Policy authorizer governing built-in organization actions across services and Laravel policies.
-///
-/// Implement this trait with plain `async fn` (optionally delegating to
-/// [`DefaultOrganizationAuthorizer`] to extend default `owner` / `admin` rules) and register it
-/// via `app.organizations().authorizer(...)`:
-///
-/// ```no_run
-/// # use laravel::auth::Access;
-/// # use laravel_rust_organization::{
-/// #     DefaultOrganizationAuthorizer, Member, OrganizationAction, OrganizationAuthorizer,
-/// # };
-/// pub struct AppOrganizationAuthorizer;
-///
-/// impl OrganizationAuthorizer for AppOrganizationAuthorizer {
-///     async fn authorize(
-///         &self,
-///         member: &Member,
-///         action: OrganizationAction,
-///     ) -> laravel::Result<Access> {
-///         if action == OrganizationAction::OrganizationUpdate && member.has_role("billing") {
-///             return Ok(Access::allow());
-///         }
-///         DefaultOrganizationAuthorizer.authorize(member, action).await
-///     }
-/// }
-/// ```
-pub trait OrganizationAuthorizer: Send + Sync + 'static {
-    fn authorize(
-        &self,
-        member: &Member,
-        action: OrganizationAction,
-    ) -> impl Future<Output = laravel::Result<Access>> + Send;
-}
-
-/// Internal type-erased wrapper so [`OrganizationRegistry`] can store any
-/// [`OrganizationAuthorizer`] without exposing `BoxFuture` in the public API.
-pub(crate) trait ErasedOrganizationAuthorizer: Send + Sync + 'static {
-    fn authorize<'a>(
-        &'a self,
-        member: &'a Member,
-        action: OrganizationAction,
-    ) -> BoxFuture<'a, laravel::Result<Access>>;
-}
-
-impl<T: OrganizationAuthorizer> ErasedOrganizationAuthorizer for T {
-    fn authorize<'a>(
-        &'a self,
-        member: &'a Member,
-        action: OrganizationAction,
-    ) -> BoxFuture<'a, laravel::Result<Access>> {
-        Box::pin(OrganizationAuthorizer::authorize(self, member, action))
-    }
-}
-
-/// Default policy rules for built-in organization actions:
-///
-/// - `owner` is allowed every [`OrganizationAction`].
-/// - `admin` is allowed every [`OrganizationAction`] except [`OrganizationAction::OrganizationDelete`].
-/// - Any custom static permissions or runtime dynamic [`OrganizationRole`] permissions (when
-///   `dynamic_access_control_enabled = true`) are also evaluated.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DefaultOrganizationAuthorizer;
-
-impl OrganizationAuthorizer for DefaultOrganizationAuthorizer {
-    async fn authorize(
-        &self,
-        member: &Member,
-        action: OrganizationAction,
-    ) -> laravel::Result<Access> {
-        let (resource, act) = action.resource_action();
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        let config = laravel::config();
-        let org_config = config.section::<OrganizationConfig>();
-        let required = PermissionRequest::one(resource, act).into_map();
-
-        if member_has_permission(registry.access_control_ref(), org_config, member, &required)
-            .await?
-        {
-            Ok(Access::allow())
-        } else {
-            Ok(Access::deny(format!(
-                "Missing required permission `{resource}:{act}`."
-            )))
-        }
-    }
-}
-
-/// Evaluates the currently registered [`OrganizationAuthorizer`] for `member` and `action`.
+/// Evaluates whether `member` holds the permission for `action` against the configured
+/// [`AccessControl`](crate::AccessControl) (static roles + optional dynamic database roles).
 pub async fn authorize_member_action(
     member: &Member,
     action: OrganizationAction,
 ) -> laravel::Result<Access> {
+    let (resource, act) = action.resource_action();
     let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-    registry.authorize(member, action).await
+    let config = laravel::config();
+    let org_config = config.section::<OrganizationConfig>();
+    let required = PermissionRequest::one(resource, act).into_map();
+
+    if member_has_permission(registry.access_control_ref(), org_config, member, &required).await? {
+        Ok(Access::allow())
+    } else {
+        Ok(Access::deny(format!(
+            "Missing required permission `{resource}:{act}`."
+        )))
+    }
 }
 
 /// Authorization policy for [`Organization`] operations.
@@ -170,7 +92,7 @@ impl OrganizationPolicy {
         Ok(Access::allow())
     }
 
-    /// Evaluates [`OrganizationAction::OrganizationUpdate`] through the active [`OrganizationAuthorizer`].
+    /// Evaluates [`OrganizationAction::OrganizationUpdate`] against [`AccessControl`](crate::AccessControl).
     pub async fn update<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -178,7 +100,7 @@ impl OrganizationPolicy {
         authorize_user_action(user, org.id, OrganizationAction::OrganizationUpdate).await
     }
 
-    /// Evaluates [`OrganizationAction::OrganizationDelete`] through the active [`OrganizationAuthorizer`].
+    /// Evaluates [`OrganizationAction::OrganizationDelete`] against [`AccessControl`](crate::AccessControl).
     pub async fn delete<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -361,41 +283,6 @@ impl OrganizationRolePolicy {
             return Ok(Access::deny("Dynamic access control is disabled."));
         }
         authorize_user_action(user, role.organization_id, OrganizationAction::RoleDelete).await
-    }
-}
-
-/// Concrete `#[policy]` for checking abilities directly on a resolved [`Member`]
-/// (e.g. `member.authorize(MemberAccessPolicy::update_organization, ()).await?`).
-pub struct MemberAccessPolicy;
-
-#[policy]
-impl MemberAccessPolicy {
-    pub async fn update_organization(member: &Member) -> laravel::Result<Access> {
-        authorize_member_action(member, OrganizationAction::OrganizationUpdate).await
-    }
-
-    pub async fn delete_organization(member: &Member) -> laravel::Result<Access> {
-        authorize_member_action(member, OrganizationAction::OrganizationDelete).await
-    }
-
-    pub async fn manage_members(member: &Member) -> laravel::Result<Access> {
-        authorize_member_action(member, OrganizationAction::MemberUpdate).await
-    }
-
-    pub async fn create_invitation(member: &Member) -> laravel::Result<Access> {
-        authorize_member_action(member, OrganizationAction::InvitationCreate).await
-    }
-
-    pub async fn cancel_invitation(member: &Member) -> laravel::Result<Access> {
-        authorize_member_action(member, OrganizationAction::InvitationCancel).await
-    }
-
-    pub async fn manage_teams(member: &Member) -> laravel::Result<Access> {
-        authorize_member_action(member, OrganizationAction::TeamUpdate).await
-    }
-
-    pub async fn manage_roles(member: &Member) -> laravel::Result<Access> {
-        authorize_member_action(member, OrganizationAction::RoleUpdate).await
     }
 }
 

@@ -1,16 +1,16 @@
 mod common;
 
-use laravel::auth::Access;
+use laravel::auth::{Access, policy};
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use laravel_rust_organization::{
-    AccessControl, AddMemberInput, CreateOrganizationInput, DefaultOrganizationAuthorizer,
-    Invitation, InvitationStatus, Member, MemberAccessPolicy, MemberManager, Organization,
-    OrganizationAction, OrganizationAuthorizer, OrganizationConfig, OrganizationError,
+    AccessControl, AddMemberInput, CreateOrganizationInput, Invitation, InvitationStatus, Member,
+    MemberManager, Organization, OrganizationAction, OrganizationConfig, OrganizationError,
     OrganizationManager, OrganizationPolicy, OrganizationRolePolicy, PermissionRequest,
     RegistersOrganizations, RoleManager, TeamManager, TeamPolicy, UpdateOrganizationInput,
+    authorize_member_action,
 };
 use serde_json::json;
 
@@ -351,15 +351,15 @@ async fn policies_work_directly_and_via_validated_form_authorization() -> larave
             assert!(member_user.can(OrganizationPolicy::view, &org).await?);
             assert!(!outsider.can(OrganizationPolicy::view, &org).await?);
 
-            // Direct Member #[policy] checks
+            // Direct Member permission / action checks
             assert!(
-                owner_member
-                    .can(MemberAccessPolicy::delete_organization, ())
+                authorize_member_action(&owner_member, OrganizationAction::OrganizationDelete)
                     .await?
+                    .allowed()
             );
             assert!(
                 !regular_member
-                    .can(MemberAccessPolicy::update_organization, ())
+                    .has_permission("organization", "update")
                     .await?
             );
 
@@ -393,41 +393,20 @@ async fn policies_work_directly_and_via_validated_form_authorization() -> larave
     Ok(())
 }
 
-struct ExtendedAuthorizer;
-
-impl OrganizationAuthorizer for ExtendedAuthorizer {
-    async fn authorize(
-        &self,
-        member: &Member,
-        action: OrganizationAction,
-    ) -> laravel::Result<Access> {
-        // Extend default behavior: allow static "billing" role to update organization settings.
-        if action == OrganizationAction::OrganizationUpdate && member.has_role("billing") {
-            return Ok(Access::allow());
-        }
-
-        // Override default admin behavior: only owners may delete teams.
-        if action == OrganizationAction::TeamDelete && !member.is_owner() {
-            return Ok(Access::deny("Only organization owners may delete teams."));
-        }
-
-        // Delegate everything else to default owner/admin rules.
-        DefaultOrganizationAuthorizer
-            .authorize(member, action)
-            .await
-    }
-}
-
 #[laravel::test]
-async fn custom_organization_authorizer_overrides_and_extends_defaults() -> laravel::Result<()> {
+async fn access_control_customizations_govern_policies_services_and_member_helpers()
+-> laravel::Result<()> {
     let app = common::configure()
         .with_config(|config, _| {
             config.section_mut::<OrganizationConfig>().teams_enabled = true;
         })
         .with_services(|app| {
-            app.organizations()
-                .static_roles(["billing"])
-                .authorizer(ExtendedAuthorizer);
+            app.organizations().access_control(|ac| {
+                // Extend default roles: let "billing" update organization settings.
+                ac.define_role("billing", PermissionRequest::one("organization", "update"))
+                    // Tighten default admin behavior: only owners may delete teams.
+                    .revoke_from_role("admin", PermissionRequest::one("team", "delete"));
+            });
         })
         .create();
 
@@ -444,18 +423,23 @@ async fn custom_organization_authorizer_overrides_and_extends_defaults() -> lara
             .create(&owner, CreateOrganizationInput::new("Ext Org", "ext-org"))
             .await?;
 
-        members
+        let admin_member = members
             .add_member(org.id, AddMemberInput::new(admin.id.to_string(), "admin"))
             .await?;
-        members
+        let billing_member = members
             .add_member(
                 org.id,
                 AddMemberInput::new(billing.id.to_string(), "billing"),
             )
             .await?;
 
-        // Billing role can now update org via both OrganizationPolicy AND OrganizationManager!
+        // Single source of truth: policies, Member::has_permission, and managers all agree.
         assert!(billing.can(OrganizationPolicy::update, &org).await?);
+        assert!(
+            billing_member
+                .has_permission("organization", "update")
+                .await?
+        );
         assert!(!billing.can(OrganizationPolicy::delete, &org).await?);
         let updated = orgs
             .update(
@@ -466,10 +450,10 @@ async fn custom_organization_authorizer_overrides_and_extends_defaults() -> lara
             .await?;
         assert_eq!(updated.name, "Billing Updated");
 
-        // Admin can still create teams (inherited from DefaultOrganizationAuthorizer),
-        // but CANNOT delete teams due to our override!
+        // Admin retains team:create, but CANNOT delete teams across policy, helper, or manager.
         let team = teams.create_team(&admin, org.id, "Ops").await?;
         assert!(!admin.can(TeamPolicy::delete, &team).await?);
+        assert!(!admin_member.has_permission("team", "delete").await?);
         let err = teams.remove_team(&admin, team.id).await.unwrap_err();
         assert!(matches!(
             err.downcast_ref::<OrganizationError>(),
@@ -485,48 +469,95 @@ async fn custom_organization_authorizer_overrides_and_extends_defaults() -> lara
     .await
 }
 
+struct AppOrganizationPolicy;
+
+#[policy]
+impl AppOrganizationPolicy {
+    pub async fn update(user: &common::User, org: &Organization) -> laravel::Result<Access> {
+        let access = OrganizationPolicy::update(user, org).await?;
+        if !access.allowed() {
+            return Ok(access);
+        }
+
+        let frozen = org
+            .metadata
+            .as_ref()
+            .and_then(|meta| meta.get("frozen"))
+            .and_then(|val| val.as_bool())
+            .unwrap_or(false);
+        if frozen {
+            return Ok(Access::deny("Frozen organizations cannot be modified."));
+        }
+
+        Ok(Access::allow())
+    }
+}
+
 #[laravel::test]
-async fn authorize_with_closure_works_without_box_pin() -> laravel::Result<()> {
+async fn custom_laravel_policy_refines_static_rbac_with_contextual_rules() -> laravel::Result<()> {
     let app = common::configure()
         .with_services(|app| {
-            app.organizations()
-                .static_roles(["billing"])
-                .authorize_with(async |member, action| {
-                    if action == OrganizationAction::OrganizationUpdate
-                        && member.has_role("billing")
-                    {
-                        return Ok(Access::allow());
-                    }
-                    DefaultOrganizationAuthorizer
-                        .authorize(&member, action)
-                        .await
-                });
+            app.organizations().access_control(|ac| {
+                ac.define_role("billing", PermissionRequest::one("organization", "update"));
+            });
         })
         .create();
 
     app.scope(async || -> laravel::Result<()> {
-        let owner = common::create_verified_user("Owner", "cw-owner@example.com").await?;
-        let billing = common::create_verified_user("Billing", "cw-billing@example.com").await?;
+        let owner = common::create_verified_user("Owner", "refine-owner@example.com").await?;
+        let billing = common::create_verified_user("Billing", "refine-billing@example.com").await?;
+        let outsider =
+            common::create_verified_user("Outsider", "refine-outsider@example.com").await?;
 
         let orgs = app.resolve::<OrganizationManager>().await;
         let members = app.resolve::<MemberManager>().await;
 
-        let (org, _) = orgs
+        let (active_org, _) = orgs
             .create(
                 &owner,
-                CreateOrganizationInput::new("Closure Org", "closure-org"),
+                CreateOrganizationInput::new("Active Org", "active-org"),
+            )
+            .await?;
+        let (frozen_org, _) = orgs
+            .create(
+                &owner,
+                CreateOrganizationInput::new("Frozen Org", "frozen-org")
+                    .metadata(json!({ "frozen": true })),
             )
             .await?;
         members
             .add_member(
-                org.id,
+                active_org.id,
+                AddMemberInput::new(billing.id.to_string(), "billing"),
+            )
+            .await?;
+        members
+            .add_member(
+                frozen_org.id,
                 AddMemberInput::new(billing.id.to_string(), "billing"),
             )
             .await?;
 
-        assert!(billing.can(OrganizationPolicy::update, &org).await?);
-        assert!(!billing.can(OrganizationPolicy::delete, &org).await?);
-        assert!(owner.can(OrganizationPolicy::delete, &org).await?);
+        // Static RBAC grants billing access on the active org.
+        assert!(
+            billing
+                .can(AppOrganizationPolicy::update, &active_org)
+                .await?
+        );
+        // Contextual policy refinement blocks both billing and owner on the frozen org.
+        assert!(
+            !billing
+                .can(AppOrganizationPolicy::update, &frozen_org)
+                .await?
+        );
+        assert!(
+            !owner
+                .can(AppOrganizationPolicy::update, &frozen_org)
+                .await?
+        );
+        // Non-member still gets 404 from OrganizationPolicy::update.
+        let outsider_access = AppOrganizationPolicy::update(&outsider, &active_org).await?;
+        assert_eq!(outsider_access, Access::deny_as_not_found());
 
         Ok(())
     })

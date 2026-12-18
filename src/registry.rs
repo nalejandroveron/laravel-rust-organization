@@ -1,39 +1,78 @@
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
-use laravel::auth::Access;
 use laravel::container::Registrar;
+use laravel::http::Request;
 use laravel::str::Uuid;
 
 use crate::access::AccessControl;
-use crate::hooks::{
-    AddMemberInput, CreateInvitationHookData, CreateOrganizationInput, OrganizationHooks,
-    UpdateOrganizationInput,
-};
-use crate::mail::InvitationMailData;
-use crate::models::{Invitation, Member, Organization, PermissionMap, Team, TeamMember};
-use crate::policies::{
-    DefaultOrganizationAuthorizer, ErasedOrganizationAuthorizer, OrganizationAction,
-    OrganizationAuthorizer,
-};
+use crate::models::{Invitation, Organization, PermissionMap, Team};
+use crate::user::OrganizationUser;
 
-/// Internal callback used to build invitation acceptance URLs for the default invitation mailable.
+/// Internal boxed `Send` future used for type-erased resolvers.
+pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Internal callback used to build invitation acceptance URLs.
 pub(crate) type InvitationUrlBuilder =
     Arc<dyn Fn(&Organization, &Invitation, &str) -> String + Send + Sync>;
 
-struct ClosureAuthorizer<F>(F);
+/// Internal type-erased resolver extracting the authenticated user's organization ID from a request.
+/// Registered once by [`OrganizationServiceProvider`](crate::OrganizationServiceProvider) so route
+/// middleware never needs a `<User>` type parameter.
+pub(crate) type RequestUserIdResolver = Arc<
+    dyn for<'a> Fn(&'a Request) -> BoxFuture<'a, laravel::Result<Option<String>>> + Send + Sync,
+>;
 
-impl<F, Fut> OrganizationAuthorizer for ClosureAuthorizer<F>
-where
-    F: Fn(Member, OrganizationAction) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = laravel::Result<Access>> + Send + 'static,
-{
-    async fn authorize(
-        &self,
-        member: &Member,
-        action: OrganizationAction,
-    ) -> laravel::Result<Access> {
-        (self.0)(member.clone(), action).await
+pub(crate) type OrgLimitFn =
+    Arc<dyn Fn(String) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
+pub(crate) type MembershipLimitFn =
+    Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
+pub(crate) type InvitationLimitFn = Arc<
+    dyn Fn(String, Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync,
+>;
+pub(crate) type TeamLimitFn =
+    Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
+pub(crate) type TeamMemberLimitFn = Arc<
+    dyn Fn(Organization, Team) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync,
+>;
+pub(crate) type RoleLimitFn =
+    Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
+pub(crate) type InitialActiveOrgFn =
+    Arc<dyn Fn(String) -> BoxFuture<'static, laravel::Result<Option<Uuid>>> + Send + Sync>;
+
+/// Collection of dynamic limit and initial-organization resolvers registered on [`OrganizationRegistry`].
+#[derive(Clone, Default)]
+pub(crate) struct OrganizationResolvers {
+    pub(crate) organization_limit: Option<OrgLimitFn>,
+    pub(crate) membership_limit: Option<MembershipLimitFn>,
+    pub(crate) invitation_limit: Option<InvitationLimitFn>,
+    pub(crate) maximum_teams: Option<TeamLimitFn>,
+    pub(crate) maximum_members_per_team: Option<TeamMemberLimitFn>,
+    pub(crate) maximum_roles_per_organization: Option<RoleLimitFn>,
+    pub(crate) initial_active_organization: Option<InitialActiveOrgFn>,
+}
+
+impl std::fmt::Debug for OrganizationResolvers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OrganizationResolvers")
+            .field("organization_limit", &self.organization_limit.is_some())
+            .field("membership_limit", &self.membership_limit.is_some())
+            .field("invitation_limit", &self.invitation_limit.is_some())
+            .field("maximum_teams", &self.maximum_teams.is_some())
+            .field(
+                "maximum_members_per_team",
+                &self.maximum_members_per_team.is_some(),
+            )
+            .field(
+                "maximum_roles_per_organization",
+                &self.maximum_roles_per_organization.is_some(),
+            )
+            .field(
+                "initial_active_organization",
+                &self.initial_active_organization.is_some(),
+            )
+            .finish()
     }
 }
 
@@ -41,42 +80,32 @@ where
 ///
 /// Bound automatically as a singleton in Laravel's container after all service providers and
 /// `with_services` callbacks finish running.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct OrganizationRegistry {
     access_control: AccessControl,
-    authorizer: Arc<dyn ErasedOrganizationAuthorizer>,
-    hooks: OrganizationHooks,
+    resolvers: OrganizationResolvers,
     invitation_url_builder: Option<InvitationUrlBuilder>,
-}
-
-impl Default for OrganizationRegistry {
-    fn default() -> Self {
-        Self {
-            access_control: AccessControl::with_defaults(),
-            authorizer: Arc::new(DefaultOrganizationAuthorizer),
-            hooks: OrganizationHooks::default(),
-            invitation_url_builder: None,
-        }
-    }
+    user_id_resolver: Option<RequestUserIdResolver>,
 }
 
 impl std::fmt::Debug for OrganizationRegistry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OrganizationRegistry")
             .field("access_control", &self.access_control)
-            .field("hooks", &self.hooks)
+            .field("resolvers", &self.resolvers)
             .field(
                 "invitation_url_builder",
                 &self.invitation_url_builder.is_some(),
             )
+            .field("user_id_resolver", &self.user_id_resolver.is_some())
             .finish()
     }
 }
 
 impl OrganizationRegistry {
     /// Registers additional static role names (e.g., `"billing"`, `"support"`) so they can be
-    /// assigned to members and checked inside Laravel `#[policy]` structs or a custom
-    /// [`OrganizationAuthorizer`] without needing to configure permission maps.
+    /// assigned to members and checked inside Laravel `#[policy]` structs or route middleware
+    /// without needing to configure permission maps.
     pub fn static_roles<I, S>(&mut self, roles: I) -> &mut Self
     where
         I: IntoIterator<Item = S>,
@@ -91,55 +120,8 @@ impl OrganizationRegistry {
         self
     }
 
-    /// Overrides the policy [`OrganizationAuthorizer`] used by all package policies and services.
-    ///
-    /// Your implementation may call [`DefaultOrganizationAuthorizer::authorize`] to extend the default
-    /// `owner` / `admin` rules instead of replacing them from scratch.
-    pub fn authorizer<A: OrganizationAuthorizer>(&mut self, authorizer: A) -> &mut Self {
-        self.authorizer = Arc::new(authorizer);
-        self
-    }
-
-    /// Closure shorthand for [`Self::authorizer`].
-    ///
-    /// Accepts a plain async closure (no `Box::pin` required):
-    ///
-    /// ```no_run
-    /// # use laravel::Application;
-    /// # use laravel::auth::Access;
-    /// # use laravel_rust_organization::{
-    /// #     DefaultOrganizationAuthorizer, OrganizationAction, OrganizationAuthorizer,
-    /// #     RegistersOrganizations,
-    /// # };
-    /// Application::configure().with_services(|app| {
-    ///     app.organizations().authorize_with(async |member, action| {
-    ///         if action == OrganizationAction::OrganizationUpdate && member.has_role("billing") {
-    ///             return Ok(Access::allow());
-    ///         }
-    ///         DefaultOrganizationAuthorizer.authorize(&member, action).await
-    ///     });
-    /// });
-    /// ```
-    pub fn authorize_with<F, Fut>(&mut self, authorizer: F) -> &mut Self
-    where
-        F: Fn(Member, OrganizationAction) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<Access>> + Send + 'static,
-    {
-        self.authorizer = Arc::new(ClosureAuthorizer(authorizer));
-        self
-    }
-
-    /// Evaluates the registered [`OrganizationAuthorizer`] for `member` and `action`.
-    pub async fn authorize(
-        &self,
-        member: &Member,
-        action: OrganizationAction,
-    ) -> laravel::Result<Access> {
-        self.authorizer.authorize(member, action).await
-    }
-
     /// Customizes the [`AccessControl`] statements and static role permission maps in place
-    /// (primarily for dynamic RBAC statements or fine-grained permission-based roles).
+    /// (adding resources, extending or revoking role permissions, or defining new static roles).
     ///
     /// ```no_run
     /// # use laravel::Application;
@@ -147,7 +129,9 @@ impl OrganizationRegistry {
     /// Application::configure().with_services(|app| {
     ///     app.organizations().access_control(|ac| {
     ///         ac.resource("project", ["create", "update", "delete"])
-    ///             .extend_role("admin", PermissionRequest::new().allow("project", ["create", "update"]));
+    ///             .extend_role("admin", PermissionRequest::new().allow("project", ["create", "update"]))
+    ///             .revoke_from_role("admin", PermissionRequest::one("team", "delete"))
+    ///             .define_role("billing", PermissionRequest::one("organization", "update"));
     ///     });
     /// });
     /// ```
@@ -167,12 +151,42 @@ impl OrganizationRegistry {
         &self.access_control
     }
 
-    /// Returns a reference to registered hooks and dynamic limit resolvers.
-    pub(crate) fn hooks(&self) -> &OrganizationHooks {
-        &self.hooks
+    /// Returns a reference to registered dynamic limit and initial-organization resolvers.
+    pub(crate) fn resolvers(&self) -> &OrganizationResolvers {
+        &self.resolvers
     }
 
-    /// Registers a custom URL builder for the default invitation email (`(org, invitation, token) -> url`).
+    /// Registers the request user-ID resolver for `U` (called by `OrganizationServiceProvider<U>`).
+    pub(crate) fn set_user_id_resolver<U: OrganizationUser>(&mut self) {
+        self.user_id_resolver = Some(Arc::new(|request: &Request| {
+            Box::pin(async move {
+                Ok(request
+                    .user::<U>()
+                    .await?
+                    .map(|user| user.organization_user_id()))
+            })
+        }));
+    }
+
+    /// Resolves the authenticated user's organization ID from `request` using the user type
+    /// registered with `OrganizationServiceProvider<U>`.
+    pub(crate) async fn resolve_request_user_id(
+        &self,
+        request: &Request,
+    ) -> laravel::Result<Option<String>> {
+        let resolver = self.user_id_resolver.as_ref().ok_or_else(|| {
+            laravel::abort_with(
+                500,
+                "OrganizationServiceProvider::<User>::new() must be registered before using organization middleware.",
+            )
+        })?;
+        resolver(request).await
+    }
+
+    /// Registers a custom URL builder for invitations (`(org, invitation, token) -> url`).
+    ///
+    /// Used both for the default [`OrganizationInvitationEmail`](crate::OrganizationInvitationEmail)
+    /// and passed on the [`InvitationCreated`](crate::events::InvitationCreated) event.
     pub fn invitation_url<F>(&mut self, builder: F) -> &mut Self
     where
         F: Fn(&Organization, &Invitation, &str) -> String + Send + Sync + 'static,
@@ -194,20 +208,6 @@ impl OrganizationRegistry {
             .map(|builder| builder(org, invitation, token))
     }
 
-    /// Registers a custom invitation email sender (for sending your own `#[derive(Mailable)]`
-    /// with custom subject, layout, headers, attachments, or provider templates).
-    ///
-    /// When set, this callback replaces the built-in
-    /// [`OrganizationInvitationEmail`](crate::OrganizationInvitationEmail) automatically.
-    pub fn send_invitation_email<F, Fut>(&mut self, sender: F) -> &mut Self
-    where
-        F: Fn(InvitationMailData) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks.send_invitation_email = Some(Arc::new(move |data| Box::pin(sender(data))));
-        self
-    }
-
     // ---- Dynamic limit resolvers ----
 
     /// Dynamic per-user organization creation limit (`None` = unlimited).
@@ -216,7 +216,7 @@ impl OrganizationRegistry {
         F: Fn(String) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<u64>>> + Send + 'static,
     {
-        self.hooks.organization_limit = Some(Arc::new(move |uid| Box::pin(callback(uid))));
+        self.resolvers.organization_limit = Some(Arc::new(move |uid| Box::pin(callback(uid))));
         self
     }
 
@@ -226,7 +226,7 @@ impl OrganizationRegistry {
         F: Fn(Organization) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<u64>>> + Send + 'static,
     {
-        self.hooks.membership_limit = Some(Arc::new(move |org| Box::pin(callback(org))));
+        self.resolvers.membership_limit = Some(Arc::new(move |org| Box::pin(callback(org))));
         self
     }
 
@@ -236,7 +236,8 @@ impl OrganizationRegistry {
         F: Fn(String, Organization) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<u64>>> + Send + 'static,
     {
-        self.hooks.invitation_limit = Some(Arc::new(move |uid, org| Box::pin(callback(uid, org))));
+        self.resolvers.invitation_limit =
+            Some(Arc::new(move |uid, org| Box::pin(callback(uid, org))));
         self
     }
 
@@ -246,7 +247,7 @@ impl OrganizationRegistry {
         F: Fn(Organization) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<u64>>> + Send + 'static,
     {
-        self.hooks.maximum_teams = Some(Arc::new(move |org| Box::pin(callback(org))));
+        self.resolvers.maximum_teams = Some(Arc::new(move |org| Box::pin(callback(org))));
         self
     }
 
@@ -256,7 +257,7 @@ impl OrganizationRegistry {
         F: Fn(Organization, Team) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<u64>>> + Send + 'static,
     {
-        self.hooks.maximum_members_per_team =
+        self.resolvers.maximum_members_per_team =
             Some(Arc::new(move |org, team| Box::pin(callback(org, team))));
         self
     }
@@ -267,7 +268,7 @@ impl OrganizationRegistry {
         F: Fn(Organization) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<u64>>> + Send + 'static,
     {
-        self.hooks.maximum_roles_per_organization =
+        self.resolvers.maximum_roles_per_organization =
             Some(Arc::new(move |org| Box::pin(callback(org))));
         self
     }
@@ -279,206 +280,8 @@ impl OrganizationRegistry {
         F: Fn(String) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<Uuid>>> + Send + 'static,
     {
-        self.hooks.initial_active_organization = Some(Arc::new(move |uid| Box::pin(callback(uid))));
-        self
-    }
-
-    // ---- Lifecycle before_* hooks ----
-
-    /// Runs before creating an organization. Return the (optionally modified)
-    /// [`CreateOrganizationInput`], or return an error to abort creation.
-    pub fn before_create_organization<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(CreateOrganizationInput, String) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<CreateOrganizationInput>> + Send + 'static,
-    {
-        self.hooks
-            .before_create_organization
-            .push(Arc::new(move |input, user_id| {
-                Box::pin(hook(input, user_id))
-            }));
-        self
-    }
-
-    /// Runs before updating an organization. Return the (optionally modified)
-    /// [`UpdateOrganizationInput`], or return an error to abort the update.
-    pub fn before_update_organization<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(UpdateOrganizationInput, Organization, Member) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<UpdateOrganizationInput>> + Send + 'static,
-    {
-        self.hooks
-            .before_update_organization
-            .push(Arc::new(move |input, org, member| {
-                Box::pin(hook(input, org, member))
-            }));
-        self
-    }
-
-    /// Runs before deleting an organization. Return an error to abort deletion.
-    pub fn before_delete_organization<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(Organization, Member) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks
-            .before_delete_organization
-            .push(Arc::new(move |org, member| Box::pin(hook(org, member))));
-        self
-    }
-
-    /// Runs before adding a member. Return the (optionally modified) [`AddMemberInput`], or
-    /// return an error to abort.
-    pub fn before_add_member<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(AddMemberInput, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<AddMemberInput>> + Send + 'static,
-    {
-        self.hooks
-            .before_add_member
-            .push(Arc::new(move |input, org| Box::pin(hook(input, org))));
-        self
-    }
-
-    /// Runs before removing a member (or when a member leaves). Return an error to abort.
-    pub fn before_remove_member<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(Member, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks
-            .before_remove_member
-            .push(Arc::new(move |member, org| Box::pin(hook(member, org))));
-        self
-    }
-
-    /// Runs before updating a member's roles. Return the (optionally modified) role list, or
-    /// return an error to abort.
-    pub fn before_update_member_role<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(Member, Vec<String>, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<Vec<String>>> + Send + 'static,
-    {
-        self.hooks
-            .before_update_member_role
-            .push(Arc::new(move |member, roles, org| {
-                Box::pin(hook(member, roles, org))
-            }));
-        self
-    }
-
-    /// Runs before creating an invitation. Return the (optionally modified)
-    /// [`CreateInvitationHookData`], or return an error to abort.
-    pub fn before_create_invitation<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(CreateInvitationHookData, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<CreateInvitationHookData>> + Send + 'static,
-    {
-        self.hooks
-            .before_create_invitation
-            .push(Arc::new(move |data, org| Box::pin(hook(data, org))));
-        self
-    }
-
-    /// Runs before accepting an invitation. Return an error to abort.
-    pub fn before_accept_invitation<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(Invitation, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks
-            .before_accept_invitation
-            .push(Arc::new(move |inv, org| Box::pin(hook(inv, org))));
-        self
-    }
-
-    /// Runs before rejecting an invitation. Return an error to abort.
-    pub fn before_reject_invitation<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(Invitation, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks
-            .before_reject_invitation
-            .push(Arc::new(move |inv, org| Box::pin(hook(inv, org))));
-        self
-    }
-
-    /// Runs before canceling an invitation. Return an error to abort.
-    pub fn before_cancel_invitation<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(Invitation, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks
-            .before_cancel_invitation
-            .push(Arc::new(move |inv, org| Box::pin(hook(inv, org))));
-        self
-    }
-
-    /// Runs before creating a team. Return the (optionally modified) team name, or return an error
-    /// to abort.
-    pub fn before_create_team<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(String, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<String>> + Send + 'static,
-    {
-        self.hooks
-            .before_create_team
-            .push(Arc::new(move |name, org| Box::pin(hook(name, org))));
-        self
-    }
-
-    /// Runs before updating a team's name. Return the (optionally modified) team name, or return
-    /// an error to abort.
-    pub fn before_update_team<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(String, Team, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<String>> + Send + 'static,
-    {
-        self.hooks
-            .before_update_team
-            .push(Arc::new(move |name, team, org| {
-                Box::pin(hook(name, team, org))
-            }));
-        self
-    }
-
-    /// Runs before deleting a team. Return an error to abort.
-    pub fn before_delete_team<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(Team, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks
-            .before_delete_team
-            .push(Arc::new(move |team, org| Box::pin(hook(team, org))));
-        self
-    }
-
-    /// Runs before adding a member to a team. Return an error to abort.
-    pub fn before_add_team_member<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(Team, String, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks
-            .before_add_team_member
-            .push(Arc::new(move |team, user_id, org| {
-                Box::pin(hook(team, user_id, org))
-            }));
-        self
-    }
-
-    /// Runs before removing a member from a team. Return an error to abort.
-    pub fn before_remove_team_member<F, Fut>(&mut self, hook: F) -> &mut Self
-    where
-        F: Fn(TeamMember, Team, Organization) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = laravel::Result<()>> + Send + 'static,
-    {
-        self.hooks
-            .before_remove_team_member
-            .push(Arc::new(move |tm, team, org| Box::pin(hook(tm, team, org))));
+        self.resolvers.initial_active_organization =
+            Some(Arc::new(move |uid| Box::pin(callback(uid))));
         self
     }
 }

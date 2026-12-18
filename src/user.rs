@@ -1,4 +1,4 @@
-use laravel::auth::{self, Authenticatable};
+use laravel::auth::Authenticatable;
 
 /// Bridge trait connecting a host application's [`Authenticatable`] `User` model to
 /// `laravel-rust-organization`.
@@ -53,14 +53,6 @@ pub trait OrganizationUser: Authenticatable + Clone + Send + Sync + 'static {
 /// PostgreSQL, SQLite, and MySQL/MariaDB.
 pub fn normalize_email(email: &str) -> String {
     email.trim().to_ascii_lowercase()
-}
-
-/// Generic wrapper over [`laravel::auth::has_verified_email`].
-///
-/// Returns `true` when `U` derives `MustVerifyEmail` and has verified its email, OR when `U`
-/// does not derive `MustVerifyEmail` (matching Laravel Rust's package convention).
-pub fn user_has_verified_email<U: Authenticatable + 'static>(user: &U) -> bool {
-    auth::has_verified_email(user)
 }
 
 #[cfg(test)]

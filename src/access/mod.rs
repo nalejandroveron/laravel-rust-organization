@@ -166,6 +166,22 @@ impl AccessControl {
         self
     }
 
+    /// Removes specific permissions from an existing static role (no-op if the role or
+    /// permission is not present).
+    ///
+    /// Useful for tightening built-in defaults (for example, revoking `team:delete` from
+    /// `"admin"`) without rewriting the entire role definition.
+    pub fn revoke_from_role(
+        &mut self,
+        role: impl AsRef<str>,
+        revoked: impl Into<PermissionMap>,
+    ) -> &mut Self {
+        if let Some(target) = self.roles.get_mut(role.as_ref()) {
+            subtract_permission_maps(target, &revoked.into());
+        }
+        self
+    }
+
     /// Returns all declared resource statements.
     pub fn statements(&self) -> &PermissionMap {
         &self.statements
@@ -439,7 +455,7 @@ impl RoleManager {
         let permissions = permissions.into();
         ac.validate_permissions(&permissions)?;
 
-        let role_limit = match &registry.hooks().maximum_roles_per_organization {
+        let role_limit = match &registry.resolvers().maximum_roles_per_organization {
             Some(resolver) => {
                 let org = Organization::find(organization_id)
                     .await?
@@ -739,6 +755,19 @@ fn merge_permission_maps(target: &mut PermissionMap, source: &PermissionMap) {
     }
 }
 
+fn subtract_permission_maps(target: &mut PermissionMap, removed: &PermissionMap) {
+    for (resource, actions) in removed {
+        if let Some(entry) = target.get_mut(resource) {
+            for action in actions {
+                entry.remove(action);
+            }
+            if entry.is_empty() {
+                target.remove(resource);
+            }
+        }
+    }
+}
+
 fn permission_map_satisfies(granted: &PermissionMap, required: &PermissionMap) -> bool {
     required.iter().all(|(resource, required_actions)| {
         let Some(granted_actions) = granted.get(resource) else {
@@ -830,5 +859,32 @@ mod tests {
         assert!(!ac.check_role_permission("billing_reader", &both));
         assert!(!ac.check_role_permission("billing_writer", &both));
         assert!(ac.check_role_permission("billing_reader,billing_writer", &both));
+    }
+
+    #[test]
+    fn revoke_from_role_removes_specific_permissions_and_prunes_empty_resources() {
+        let mut ac = AccessControl::with_defaults();
+        let team_delete = PermissionRequest::one("team", "delete").into_map();
+        let team_create = PermissionRequest::one("team", "create").into_map();
+        let org_update = PermissionRequest::one("organization", "update").into_map();
+
+        assert!(ac.check_role_permission(ROLE_ADMIN, &team_delete));
+        assert!(ac.check_role_permission(ROLE_ADMIN, &org_update));
+
+        ac.revoke_from_role(ROLE_ADMIN, PermissionRequest::one("team", "delete"))
+            .revoke_from_role(ROLE_ADMIN, PermissionRequest::one("organization", "update"))
+            // Revoking from an unknown role or unknown action is a harmless no-op.
+            .revoke_from_role("nonexistent", PermissionRequest::one("team", "delete"))
+            .revoke_from_role(ROLE_ADMIN, PermissionRequest::one("nonexistent", "delete"));
+
+        assert!(!ac.check_role_permission(ROLE_ADMIN, &team_delete));
+        assert!(ac.check_role_permission(ROLE_ADMIN, &team_create));
+        assert!(!ac.check_role_permission(ROLE_ADMIN, &org_update));
+        assert!(
+            !ac.roles()[ROLE_ADMIN].contains_key("organization"),
+            "empty resource entry should be pruned"
+        );
+        // Owner permissions remain untouched.
+        assert!(ac.check_role_permission(ROLE_OWNER, &team_delete));
     }
 }

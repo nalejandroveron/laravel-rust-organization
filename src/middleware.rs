@@ -1,5 +1,3 @@
-use std::marker::PhantomData;
-
 use laravel::http::{Middleware, Next, Request, Response};
 use laravel::str::Uuid;
 
@@ -9,10 +7,9 @@ use crate::context::{ActiveOrganizationManager, OrganizationContext};
 use crate::errors::OrganizationError;
 use crate::models::{Member, Organization, PermissionMap, Team, TeamMember};
 use crate::registry::OrganizationRegistry;
-use crate::user::OrganizationUser;
 
 /// Middleware that resolves the active [`Organization`], [`Member`], and optional [`Team`] for
-/// authenticated requests and inserts a [`OrganizationContext`] into request extensions.
+/// authenticated requests and inserts an [`OrganizationContext`] into request extensions.
 ///
 /// Resolution precedence:
 /// 1. Route parameter (`OrganizationConfig::active_org_route_param`, matching UUID or slug)
@@ -21,31 +18,18 @@ use crate::user::OrganizationUser;
 ///
 /// Guests and authenticated users with no active organization pass through untouched (use
 /// [`RequireActiveOrganization`] to enforce that an active organization is present).
-pub struct ResolveOrganization<U: OrganizationUser> {
-    _user: PhantomData<fn() -> U>,
-}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResolveOrganization;
 
-impl<U: OrganizationUser> Clone for ResolveOrganization<U> {
-    fn clone(&self) -> Self {
-        Self::new()
-    }
-}
-
-impl<U: OrganizationUser> Default for ResolveOrganization<U> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<U: OrganizationUser> ResolveOrganization<U> {
+impl ResolveOrganization {
     pub const fn new() -> Self {
-        Self { _user: PhantomData }
+        Self
     }
 }
 
-impl<U: OrganizationUser> Middleware for ResolveOrganization<U> {
+impl Middleware for ResolveOrganization {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
-        resolve_into_request::<U>(&mut request).await?;
+        resolve_into_request(&mut request).await?;
         Ok(next.run(request).await)
     }
 }
@@ -53,56 +37,33 @@ impl<U: OrganizationUser> Middleware for ResolveOrganization<U> {
 /// Middleware that guarantees the request has an authenticated user AND a resolved
 /// [`OrganizationContext`]. Automatically runs tenant resolution if [`ResolveOrganization`] did not already
 /// run earlier in the pipeline.
-pub struct RequireActiveOrganization<U: OrganizationUser> {
-    _user: PhantomData<fn() -> U>,
-}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RequireActiveOrganization;
 
-impl<U: OrganizationUser> Clone for RequireActiveOrganization<U> {
-    fn clone(&self) -> Self {
-        Self::new()
-    }
-}
-
-impl<U: OrganizationUser> Default for RequireActiveOrganization<U> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<U: OrganizationUser> RequireActiveOrganization<U> {
+impl RequireActiveOrganization {
     pub const fn new() -> Self {
-        Self { _user: PhantomData }
+        Self
     }
 }
 
-impl<U: OrganizationUser> Middleware for RequireActiveOrganization<U> {
+impl Middleware for RequireActiveOrganization {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
-        ensure_active_organization::<U>(&mut request).await?;
+        ensure_active_organization(&mut request).await?;
         Ok(next.run(request).await)
     }
 }
 
 /// Middleware that requires the active organization member to hold at least one of the listed roles.
-pub struct RequireRole<U: OrganizationUser> {
+#[derive(Clone, Debug)]
+pub struct RequireRole {
     roles: Vec<String>,
-    _user: PhantomData<fn() -> U>,
 }
 
-impl<U: OrganizationUser> Clone for RequireRole<U> {
-    fn clone(&self) -> Self {
-        Self {
-            roles: self.roles.clone(),
-            _user: PhantomData,
-        }
-    }
-}
-
-impl<U: OrganizationUser> RequireRole<U> {
+impl RequireRole {
     /// Requires the active member to hold `role`.
     pub fn one(role: impl Into<String>) -> Self {
         Self {
             roles: vec![role.into()],
-            _user: PhantomData,
         }
     }
 
@@ -114,14 +75,13 @@ impl<U: OrganizationUser> RequireRole<U> {
     {
         Self {
             roles: roles.into_iter().map(Into::into).collect(),
-            _user: PhantomData,
         }
     }
 }
 
-impl<U: OrganizationUser> Middleware for RequireRole<U> {
+impl Middleware for RequireRole {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
-        let context = ensure_active_organization::<U>(&mut request).await?;
+        let context = ensure_active_organization(&mut request).await?;
         let allowed = context
             .member
             .has_any_role(self.roles.iter().map(String::as_str));
@@ -136,21 +96,12 @@ impl<U: OrganizationUser> Middleware for RequireRole<U> {
 
 /// Middleware that requires the active organization member to satisfy every `(resource, action)`
 /// in the required [`PermissionMap`] (evaluating both static and dynamic roles).
-pub struct RequirePermission<U: OrganizationUser> {
+#[derive(Clone, Debug)]
+pub struct RequirePermission {
     required: PermissionMap,
-    _user: PhantomData<fn() -> U>,
 }
 
-impl<U: OrganizationUser> Clone for RequirePermission<U> {
-    fn clone(&self) -> Self {
-        Self {
-            required: self.required.clone(),
-            _user: PhantomData,
-        }
-    }
-}
-
-impl<U: OrganizationUser> RequirePermission<U> {
+impl RequirePermission {
     /// Requires a single `(resource, action)` permission.
     pub fn one(resource: impl Into<String>, action: impl Into<String>) -> Self {
         Self::all(PermissionRequest::one(resource, action))
@@ -160,14 +111,13 @@ impl<U: OrganizationUser> RequirePermission<U> {
     pub fn all(permissions: impl Into<PermissionMap>) -> Self {
         Self {
             required: permissions.into(),
-            _user: PhantomData,
         }
     }
 }
 
-impl<U: OrganizationUser> Middleware for RequirePermission<U> {
+impl Middleware for RequirePermission {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
-        let context = ensure_active_organization::<U>(&mut request).await?;
+        let context = ensure_active_organization(&mut request).await?;
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
@@ -188,18 +138,17 @@ impl<U: OrganizationUser> Middleware for RequirePermission<U> {
     }
 }
 
-pub(crate) async fn ensure_active_organization<U: OrganizationUser>(
+pub(crate) async fn ensure_active_organization(
     request: &mut Request,
 ) -> laravel::Result<OrganizationContext> {
     if let Some(existing) = request.extension::<OrganizationContext>().cloned() {
         return Ok(existing);
     }
 
-    let Some(_user) = request.user::<U>().await? else {
+    let authenticated = resolve_into_request(request).await?;
+    if !authenticated {
         return Err(OrganizationError::Unauthenticated.into());
-    };
-
-    resolve_into_request::<U>(request).await?;
+    }
 
     request
         .extension::<OrganizationContext>()
@@ -214,13 +163,16 @@ enum OrgSource {
     SessionId(String),
 }
 
-async fn resolve_into_request<U: OrganizationUser>(request: &mut Request) -> laravel::Result<()> {
+/// Resolves active tenant context into `request` extensions.
+/// Returns `Ok(true)` if the request is authenticated, or `Ok(false)` for guests.
+async fn resolve_into_request(request: &mut Request) -> laravel::Result<bool> {
     if request.extension::<OrganizationContext>().is_some() {
-        return Ok(());
+        return Ok(true);
     }
 
-    let Some(user) = request.user::<U>().await? else {
-        return Ok(());
+    let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
+    let Some(user_id) = registry.resolve_request_user_id(request).await? else {
+        return Ok(false);
     };
 
     let config = laravel::config();
@@ -250,7 +202,7 @@ async fn resolve_into_request<U: OrganizationUser>(request: &mut Request) -> lar
             && !session.exists(&org_config.session_active_org_key)
         {
             ActiveOrganizationManager::new()
-                .auto_select_initial_organization(&user, session)
+                .auto_select_initial_organization_for_user_id(&user_id, session)
                 .await?
                 .map(|org| OrgSource::SessionId(org.id.to_string()))
         } else {
@@ -261,10 +213,8 @@ async fn resolve_into_request<U: OrganizationUser>(request: &mut Request) -> lar
     };
 
     let Some(source) = source else {
-        return Ok(());
+        return Ok(true);
     };
-
-    let user_id = user.organization_user_id();
 
     let (org, member) = match source {
         OrgSource::RouteParam(raw) => {
@@ -318,7 +268,7 @@ async fn resolve_into_request<U: OrganizationUser>(request: &mut Request) -> lar
                         session.forget(&org_config.session_active_org_key);
                         session.forget(&org_config.session_active_team_key);
                     }
-                    return Ok(());
+                    return Ok(true);
                 }
             }
         }
@@ -344,7 +294,7 @@ async fn resolve_into_request<U: OrganizationUser>(request: &mut Request) -> lar
         team,
     });
 
-    Ok(())
+    Ok(true)
 }
 
 async fn resolve_active_team(

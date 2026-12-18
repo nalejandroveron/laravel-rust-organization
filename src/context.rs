@@ -8,7 +8,6 @@ use laravel::session::Session;
 use laravel::str::Uuid;
 use serde::Serialize;
 
-use crate::access::member_has_permission;
 use crate::config::OrganizationConfig;
 use crate::errors::OrganizationError;
 use crate::models::{Member, Organization, PermissionMap, Team, TeamMember};
@@ -17,6 +16,10 @@ use crate::services::organizations::{OrganizationIdentifier, find_organization};
 use crate::user::OrganizationUser;
 
 /// Resolved active tenant state for the current HTTP request.
+///
+/// Can be extracted directly in handlers as `OrganizationContext` or `Option<OrganizationContext>`
+/// after [`ResolveOrganization`](crate::ResolveOrganization) or
+/// [`RequireActiveOrganization`](crate::RequireActiveOrganization) runs.
 #[derive(Clone, Debug, Serialize)]
 pub struct OrganizationContext {
     pub organization: Organization,
@@ -25,77 +28,22 @@ pub struct OrganizationContext {
 }
 
 impl OrganizationContext {
-    pub fn organization(&self) -> &Organization {
-        &self.organization
-    }
-
-    pub fn member(&self) -> &Member {
-        &self.member
-    }
-
-    pub fn team(&self) -> Option<&Team> {
-        self.team.as_ref()
-    }
-
     pub fn has_role(&self, role: &str) -> bool {
         self.member.has_role(role)
     }
 
-    /// Evaluates whether the active [`Member`] holds `required` permissions (static + dynamic).
-    pub async fn has_permission(
+    /// Checks whether the active [`Member`] holds `(resource, action)` permission (static + dynamic).
+    pub async fn has_permission(&self, resource: &str, action: &str) -> laravel::Result<bool> {
+        self.member.has_permission(resource, action).await
+    }
+
+    /// Evaluates whether the active [`Member`] satisfies every `(resource, action)` in `required`
+    /// (static + dynamic).
+    pub async fn has_permissions(
         &self,
         required: impl Into<PermissionMap>,
     ) -> laravel::Result<bool> {
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        let config = laravel::config();
-        let org_config = config.section::<OrganizationConfig>();
-        member_has_permission(
-            registry.access_control_ref(),
-            org_config,
-            &self.member,
-            &required.into(),
-        )
-        .await
-    }
-
-    /// Checks whether an [`Organization`]-scoped feature flag is active for the current org.
-    pub async fn org_feature_active<F>(&self, feature: F) -> laravel::Result<bool>
-    where
-        F: Feature<Scope = Organization>,
-    {
-        self.organization.features().active(feature).await
-    }
-
-    /// Reads the value of an [`Organization`]-scoped feature flag for the current org.
-    pub async fn org_feature_value<F>(&self, feature: F) -> laravel::Result<F::Value>
-    where
-        F: Feature<Scope = Organization>,
-    {
-        self.organization.features().value(feature).await
-    }
-
-    /// Checks whether a [`Team`]-scoped feature flag is active for the current team
-    /// (returns `Ok(false)` when no team is active).
-    pub async fn team_feature_active<F>(&self, feature: F) -> laravel::Result<bool>
-    where
-        F: Feature<Scope = Team>,
-    {
-        let Some(team) = self.team.as_ref() else {
-            return Ok(false);
-        };
-        team.features().active(feature).await
-    }
-
-    /// Reads the value of a [`Team`]-scoped feature flag for the current team
-    /// (returns `Ok(None)` when no team is active).
-    pub async fn team_feature_value<F>(&self, feature: F) -> laravel::Result<Option<F::Value>>
-    where
-        F: Feature<Scope = Team>,
-    {
-        let Some(team) = self.team.as_ref() else {
-            return Ok(None);
-        };
-        Ok(Some(team.features().value(feature).await?))
+        self.member.has_permissions(required).await
     }
 
     /// Checks a [`Team`] feature flag first (when a team is active), falling back to an
@@ -109,10 +57,32 @@ impl OrganizationContext {
         TF: Feature<Scope = Team>,
         OF: Feature<Scope = Organization>,
     {
-        if self.team_feature_active(team_feature).await? {
+        if let Some(team) = self.team.as_ref()
+            && team.features().active(team_feature).await?
+        {
             return Ok(true);
         }
-        self.org_feature_active(org_feature).await
+        self.organization.features().active(org_feature).await
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for OrganizationContext {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Self> {
+        parts
+            .extensions
+            .get::<Self>()
+            .cloned()
+            .ok_or_else(|| OrganizationError::NoActiveOrganization.into())
+    }
+}
+
+impl<S: Send + Sync> OptionalFromRequestParts<S> for OrganizationContext {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Option<Self>> {
+        Ok(parts.extensions.get::<Self>().cloned())
     }
 }
 
@@ -138,46 +108,6 @@ pub trait RequestOrganizationExt {
 impl RequestOrganizationExt for Request {
     fn organization_context(&self) -> Option<&OrganizationContext> {
         self.extension::<OrganizationContext>()
-    }
-}
-
-/// Handler extractor yielding the full [`OrganizationContext`] resolved by [`ResolveOrganization`](crate::ResolveOrganization)
-/// or [`RequireActiveOrganization`](crate::RequireActiveOrganization).
-///
-/// Supports `Option<ActiveContext>` for routes where an active organization is optional.
-#[derive(Clone, Debug)]
-pub struct ActiveContext(pub OrganizationContext);
-
-impl Deref for ActiveContext {
-    type Target = OrganizationContext;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<S: Send + Sync> FromRequestParts<S> for ActiveContext {
-    type Rejection = laravel::Error;
-
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Self> {
-        parts
-            .extensions
-            .get::<OrganizationContext>()
-            .cloned()
-            .map(Self)
-            .ok_or_else(|| OrganizationError::NoActiveOrganization.into())
-    }
-}
-
-impl<S: Send + Sync> OptionalFromRequestParts<S> for ActiveContext {
-    type Rejection = laravel::Error;
-
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Option<Self>> {
-        Ok(parts
-            .extensions
-            .get::<OrganizationContext>()
-            .cloned()
-            .map(Self))
     }
 }
 
@@ -309,6 +239,16 @@ impl ActiveOrganizationManager {
         session: &Session,
         target: Option<OrganizationIdentifier>,
     ) -> laravel::Result<Option<Organization>> {
+        self.set_active_organization_for_user_id(&user.organization_user_id(), session, target)
+            .await
+    }
+
+    pub(crate) async fn set_active_organization_for_user_id(
+        &self,
+        user_id: &str,
+        session: &Session,
+        target: Option<OrganizationIdentifier>,
+    ) -> laravel::Result<Option<Organization>> {
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
 
@@ -321,7 +261,7 @@ impl ActiveOrganizationManager {
         let org = find_organization(identifier).await?;
         let is_member = Member::query()
             .filter(Member::organization_id.eq(org.id))
-            .filter(Member::user_id.eq(user.organization_user_id()))
+            .filter(Member::user_id.eq(user_id))
             .exists()
             .await?;
 
@@ -347,6 +287,15 @@ impl ActiveOrganizationManager {
         user: &U,
         session: &Session,
     ) -> laravel::Result<Option<Organization>> {
+        self.get_active_organization_for_user_id(&user.organization_user_id(), session)
+            .await
+    }
+
+    pub(crate) async fn get_active_organization_for_user_id(
+        &self,
+        user_id: &str,
+        session: &Session,
+    ) -> laravel::Result<Option<Organization>> {
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
 
@@ -368,7 +317,7 @@ impl ActiveOrganizationManager {
 
         let is_member = Member::query()
             .filter(Member::organization_id.eq(org.id))
-            .filter(Member::user_id.eq(user.organization_user_id()))
+            .filter(Member::user_id.eq(user_id))
             .exists()
             .await?;
 
@@ -485,21 +434,31 @@ impl ActiveOrganizationManager {
         user: &U,
         session: &Session,
     ) -> laravel::Result<Option<Organization>> {
+        self.auto_select_initial_organization_for_user_id(&user.organization_user_id(), session)
+            .await
+    }
+
+    pub(crate) async fn auto_select_initial_organization_for_user_id(
+        &self,
+        user_id: &str,
+        session: &Session,
+    ) -> laravel::Result<Option<Organization>> {
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
 
         // If key already exists (even as explicit `null`), respect the user's current state.
         if session.exists(&org_config.session_active_org_key) {
-            return self.get_active_organization(user, session).await;
+            return self
+                .get_active_organization_for_user_id(user_id, session)
+                .await;
         }
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        let user_id = user.organization_user_id();
 
-        let candidate_id = match &registry.hooks().initial_active_organization {
-            Some(resolver) => resolver(user_id.clone()).await?,
+        let candidate_id = match &registry.resolvers().initial_active_organization {
+            Some(resolver) => resolver(user_id.to_owned()).await?,
             None => Member::query()
-                .filter(Member::user_id.eq(&user_id))
+                .filter(Member::user_id.eq(user_id))
                 .order_by(Member::created_at.asc())
                 .first()
                 .await?
@@ -511,7 +470,11 @@ impl ActiveOrganizationManager {
         };
 
         match self
-            .set_active_organization(user, session, Some(OrganizationIdentifier::Id(org_id)))
+            .set_active_organization_for_user_id(
+                user_id,
+                session,
+                Some(OrganizationIdentifier::Id(org_id)),
+            )
             .await
         {
             Ok(org) => Ok(org),

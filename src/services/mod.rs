@@ -6,8 +6,9 @@ pub mod teams;
 pub use invitations::{
     CreateInvitationInput, CreatedInvitation, InvitationLookup, InvitationManager,
 };
-pub use members::{ListMembersQuery, MemberIdentifier, MemberList, MemberManager};
+pub use members::{AddMemberInput, MemberIdentifier, MemberManager};
 pub use organizations::{
-    FullOrganization, OrganizationIdentifier, OrganizationManager, validate_and_normalize_slug,
+    CreateOrganizationInput, FullOrganization, OrganizationIdentifier, OrganizationManager,
+    UpdateOrganizationInput, validate_and_normalize_slug,
 };
 pub use teams::TeamManager;

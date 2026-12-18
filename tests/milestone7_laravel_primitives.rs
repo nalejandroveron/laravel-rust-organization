@@ -1,6 +1,5 @@
 mod common;
 
-use common::User;
 use laravel::auth::Authenticate;
 use laravel::feature::{HasFeatures, flag};
 use laravel::prelude::*;
@@ -111,12 +110,16 @@ async fn factories_relationships_eager_loading_and_sql_pagination(
 
     // Native SQL pagination via MemberManager::paginate.
     let members = app.resolve::<MemberManager>().await;
-    let page1 = members.paginate(&owner, org.id, 2, Some(1), false).await?;
+    let page1 = members
+        .paginate(&owner, org.id, 2, Some(1), None, false)
+        .await?;
     assert_eq!(page1.total(), 5);
     assert_eq!(page1.items().len(), 2);
     assert_eq!(page1.last_page(), 3);
 
-    let page3 = members.paginate(&owner, org.id, 2, Some(3), false).await?;
+    let page3 = members
+        .paginate(&owner, org.id, 2, Some(3), None, false)
+        .await?;
     assert_eq!(page3.items().len(), 1);
 
     Ok(())
@@ -150,21 +153,18 @@ async fn org_and_team_feature_flags_and_request_context_propagation() -> laravel
                 route.middleware(Authenticate).group(|route| {
                     route
                         .get("/ctx", context_echo)
-                        .middleware(RequireActiveOrganization::<User>::new());
+                        .middleware(RequireActiveOrganization);
 
                     route
                         .get("/ai", ok_feature)
-                        .middleware(RequireOrganizationFeature::<User, _>::new(org_ai_assistant));
+                        .middleware(RequireOrganizationFeature::new(org_ai_assistant));
 
                     route
                         .get("/previews", ok_feature)
-                        .middleware(RequireTeamFeature::<User, _>::new(team_deploy_previews));
+                        .middleware(RequireTeamFeature::new(team_deploy_previews));
 
                     route.get("/beta-editor", ok_feature).middleware(
-                        RequireTeamOrOrganizationFeature::<User, _, _>::new(
-                            team_beta_editor,
-                            org_beta_editor,
-                        ),
+                        RequireTeamOrOrganizationFeature::new(team_beta_editor, org_beta_editor),
                     );
                 });
             });

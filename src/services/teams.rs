@@ -41,7 +41,7 @@ impl TeamManager {
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
 
         // Enforce maximum_teams limit.
-        let max_teams = match &registry.hooks().maximum_teams {
+        let max_teams = match &registry.resolvers().maximum_teams {
             Some(resolver) => resolver(org.clone()).await?,
             None => org_config.maximum_teams,
         };
@@ -55,11 +55,7 @@ impl TeamManager {
             }
         }
 
-        let mut team_name = name.into();
-        for hook in &registry.hooks().before_create_team {
-            team_name = hook(team_name, org.clone()).await?;
-        }
-        let team_name = team_name.trim().to_owned();
+        let team_name = name.into().trim().to_owned();
 
         db::transaction(async |_| -> laravel::Result<Team> {
             let team = create!(Team {
@@ -120,12 +116,7 @@ impl TeamManager {
         let actor_id = actor.organization_user_id();
         require_member_action(&actor_id, org.id, OrganizationAction::TeamUpdate).await?;
 
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        let mut new_name = name.into();
-        for hook in &registry.hooks().before_update_team {
-            new_name = hook(new_name, team.clone(), org.clone()).await?;
-        }
-        let new_name = new_name.trim().to_owned();
+        let new_name = name.into().trim().to_owned();
 
         db::transaction(async |_| -> laravel::Result<Team> {
             update!(team { name: &new_name }).await?;
@@ -167,11 +158,6 @@ impl TeamManager {
             if count <= 1 {
                 return Err(OrganizationError::CannotRemoveLastTeam.into());
             }
-        }
-
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        for hook in &registry.hooks().before_delete_team {
-            hook(team.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<Team> {
@@ -288,7 +274,7 @@ impl TeamManager {
         }
 
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        let limit = match &registry.hooks().maximum_members_per_team {
+        let limit = match &registry.resolvers().maximum_members_per_team {
             Some(resolver) => resolver(org.clone(), team.clone()).await?,
             None => org_config.maximum_members_per_team,
         };
@@ -300,10 +286,6 @@ impl TeamManager {
             if current >= max_members {
                 return Err(OrganizationError::TeamMemberLimitReached.into());
             }
-        }
-
-        for hook in &registry.hooks().before_add_team_member {
-            hook(team.clone(), target_user_id.clone(), org.clone()).await?;
         }
 
         db::transaction(async |_| -> laravel::Result<TeamMember> {
@@ -348,11 +330,6 @@ impl TeamManager {
             .first()
             .await?
             .ok_or(OrganizationError::TeamMemberNotFound)?;
-
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        for hook in &registry.hooks().before_remove_team_member {
-            hook(tm.clone(), team.clone(), org.clone()).await?;
-        }
 
         db::transaction(async |_| -> laravel::Result<TeamMember> {
             tm.clone().delete().await?;

@@ -5,8 +5,8 @@ use laravel::auth::{Authenticate, RequestGuard};
 use laravel::prelude::*;
 use laravel::testing::prelude::*;
 use laravel_rust_organization::{
-    ActiveContext, ActiveMember, ActiveOrganization, ActiveOrganizationManager, ActiveTeam,
-    AddMemberInput, CreateOrganizationInput, MemberManager, OrganizationConfig,
+    ActiveMember, ActiveOrganization, ActiveOrganizationManager, ActiveTeam, AddMemberInput,
+    CreateOrganizationInput, MemberManager, OrganizationConfig, OrganizationContext,
     OrganizationIdentifier, OrganizationManager, PermissionRequest, RegistersOrganizations,
     RequireActiveOrganization, RequirePermission, RequireRole, ResolveOrganization, RoleManager,
     TeamManager,
@@ -68,7 +68,7 @@ async fn whoami_tenant(
     }))
 }
 
-async fn optional_tenant(tenant: Option<ActiveContext>) -> Json<serde_json::Value> {
+async fn optional_tenant(tenant: Option<OrganizationContext>) -> Json<serde_json::Value> {
     Json(json!({
         "has_tenant": tenant.is_some(),
         "org": tenant.map(|t| t.organization.slug.clone()),
@@ -89,11 +89,11 @@ async fn web_session_active_org_team_and_revocation_cleanup() -> laravel::Result
 
                     route
                         .get("/optional", optional_tenant)
-                        .middleware(ResolveOrganization::<User>::new());
+                        .middleware(ResolveOrganization);
 
                     route
                         .get("/workspace", whoami_tenant)
-                        .middleware(RequireActiveOrganization::<User>::new());
+                        .middleware(RequireActiveOrganization);
                 });
             });
         })
@@ -228,7 +228,7 @@ async fn auto_select_initial_org_and_explicit_unset() -> laravel::Result<()> {
                     route.post("/switch-org/{slug}", web_set_active_org);
                     route
                         .get("/optional", optional_tenant)
-                        .middleware(ResolveOrganization::<User>::new());
+                        .middleware(ResolveOrganization);
                 });
             });
         })
@@ -300,22 +300,22 @@ async fn stateless_api_headers_route_param_role_and_dynamic_permission_middlewar
                         // Header-based active org + team resolution
                         route
                             .get("/tenant", whoami_tenant)
-                            .middleware(RequireActiveOrganization::<User>::new());
+                            .middleware(RequireActiveOrganization);
 
                         // Route-param resolution (precedence over headers)
                         route
                             .get("/orgs/{organization}/info", whoami_tenant)
-                            .middleware(RequireActiveOrganization::<User>::new());
+                            .middleware(RequireActiveOrganization);
 
                         // Role-gated endpoint
                         route
                             .get("/admin-only", whoami_tenant)
-                            .middleware(RequireRole::<User>::any(["owner", "admin"]));
+                            .middleware(RequireRole::any(["owner", "admin"]));
 
                         // Dynamic permission-gated endpoint
                         route
                             .post("/projects/publish", whoami_tenant)
-                            .middleware(RequirePermission::<User>::one("project", "publish"));
+                            .middleware(RequirePermission::one("project", "publish"));
                     });
             });
         })

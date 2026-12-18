@@ -78,16 +78,20 @@ pub struct DynamicRoleDeleted {
 
 /// Dispatched after an [`Invitation`] is created.
 ///
-/// Includes the plaintext `token` (never stored in the database) so custom listeners can build
-/// invitation emails or links using the secret capability token.
+/// Includes the plaintext `token` (never stored in the database), optional acceptance `url`
+/// (from [`OrganizationRegistry::invitation_url`](crate::OrganizationRegistry::invitation_url)),
+/// and `expires_in_hours` so listeners can send custom invitation mailables when
+/// `OrganizationConfig::send_default_invitation_email` is `false`.
 #[derive(Clone, Debug)]
 pub struct InvitationCreated {
     pub organization: Organization,
     pub invitation: Invitation,
     pub token: String,
+    pub url: Option<String>,
     pub inviter_user_id: String,
     pub inviter_email: String,
     pub inviter_name: Option<String>,
+    pub expires_in_hours: u64,
 }
 
 /// Dispatched after an [`Invitation`] is accepted and the recipient becomes a [`Member`].

@@ -8,9 +8,9 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::testing::prelude::*;
 use laravel_rust_organization::{
-    ActiveContext, ActiveMember, ActiveOrganization, ActiveOrganizationManager, ActiveTeam,
-    CreateInvitationInput, CreateOrganizationInput, InvitationLookup, InvitationManager,
-    MemberManager, Organization, OrganizationConfig, OrganizationError, OrganizationIdentifier,
+    ActiveMember, ActiveOrganization, ActiveOrganizationManager, ActiveTeam, CreateInvitationInput,
+    CreateOrganizationInput, InvitationLookup, InvitationManager, MemberManager, Organization,
+    OrganizationConfig, OrganizationContext, OrganizationError, OrganizationIdentifier,
     OrganizationInvitationEmail, OrganizationManager, PermissionRequest, RegistersOrganizations,
     RequestOrganizationExt, RequireActiveOrganization, RequirePermission, RequireRole,
     RequireTeamFeature, RequireTeamOrOrganizationFeature, RoleIdentifier, RoleManager, Team,
@@ -163,7 +163,7 @@ async fn http_switch_workspace(
 }
 
 async fn http_workspace_summary(
-    tenant: ActiveContext,
+    tenant: OrganizationContext,
     org: ActiveOrganization,
     member: ActiveMember,
     team: Option<ActiveTeam>,
@@ -172,9 +172,7 @@ async fn http_workspace_summary(
     let ext_slug = request.active_organization().map(|o| o.slug.clone());
     let ext_role = request.active_member().map(|m| m.role.clone());
     let ext_team = request.active_team().map(|t| t.name.clone());
-    let can_invoice = tenant
-        .has_permission(PermissionRequest::one("invoice", "create"))
-        .await?;
+    let can_invoice = tenant.has_permission("invoice", "create").await?;
 
     Ok(Json(json!({
         "org_slug": org.slug,
@@ -183,8 +181,8 @@ async fn http_workspace_summary(
         "ext_slug": ext_slug,
         "ext_role": ext_role,
         "ext_team": ext_team,
-        "tenant_org_matches": tenant.organization().id == org.id,
-        "tenant_member_matches": tenant.member().id == member.id,
+        "tenant_org_matches": tenant.organization.id == org.id,
+        "tenant_member_matches": tenant.member.id == member.id,
         "can_invoice": can_invoice,
     })))
 }
@@ -200,10 +198,18 @@ async fn http_create_invoice(
     }))
 }
 
-async fn http_feature_values(tenant: ActiveContext) -> laravel::Result<Json<serde_json::Value>> {
-    let seat_limit = tenant.org_feature_value(org_seat_limit).await?;
-    let deploy_env = tenant.team_feature_value(team_deploy_env).await?;
-    let team_beta = tenant.team_feature_active(team_beta_billing).await?;
+async fn http_feature_values(
+    tenant: OrganizationContext,
+) -> laravel::Result<Json<serde_json::Value>> {
+    let seat_limit = tenant.organization.features().value(org_seat_limit).await?;
+    let deploy_env = match tenant.team.as_ref() {
+        Some(team) => Some(team.features().value(team_deploy_env).await?),
+        None => None,
+    };
+    let team_beta = match tenant.team.as_ref() {
+        Some(team) => team.features().active(team_beta_billing).await?,
+        None => false,
+    };
     let fallback_beta = tenant
         .feature_active_with_fallback(team_beta_billing, org_beta_billing)
         .await?;
@@ -246,15 +252,15 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
 
                     route
                         .post("/orgs/{organization}/invitations", http_invite_member)
-                        .middleware(RequireRole::<User>::any(["owner", "admin"]));
+                        .middleware(RequireRole::any(["owner", "admin"]));
 
                     route
                         .get("/workspace", http_workspace_summary)
-                        .middleware(RequireActiveOrganization::<User>::new());
+                        .middleware(RequireActiveOrganization);
 
                     route
                         .post("/orgs/{organization}/invoices", http_create_invoice)
-                        .middleware(RequirePermission::<User>::one("invoice", "create"));
+                        .middleware(RequirePermission::one("invoice", "create"));
                 });
             });
         })
@@ -486,17 +492,14 @@ async fn feature_flags_typed_values_and_no_team_fallback_journey() -> laravel::R
                 route.middleware(Authenticate).group(|route| {
                     route
                         .get("/feature-values", http_feature_values)
-                        .middleware(RequireActiveOrganization::<User>::new());
+                        .middleware(RequireActiveOrganization);
 
                     route
                         .get("/team-only-flag", http_ok_flag)
-                        .middleware(RequireTeamFeature::<User, _>::new(team_beta_billing));
+                        .middleware(RequireTeamFeature::new(team_beta_billing));
 
                     route.get("/cascading-billing", http_ok_flag).middleware(
-                        RequireTeamOrOrganizationFeature::<User, _, _>::new(
-                            team_beta_billing,
-                            org_beta_billing,
-                        ),
+                        RequireTeamOrOrganizationFeature::new(team_beta_billing, org_beta_billing),
                     );
                 });
             });

@@ -303,29 +303,49 @@ async fn invitation_reinvite_cancel_reject_expiry_and_visibility(
 struct BrandedInviteEmail {
     pub workspace: String,
     pub secret_token: String,
+    pub accept_url: Option<String>,
+    pub expires_in_hours: u64,
 }
 
 impl laravel::mail::Mailable for BrandedInviteEmail {
     fn build(&self) -> laravel::Result<laravel::mail::Message> {
         Ok(laravel::mail::Message::new()
             .subject(format!("Welcome to {}!", self.workspace))
-            .text(format!("Use token: {}", self.secret_token)))
+            .text(format!(
+                "Use token: {} ({:?})",
+                self.secret_token, self.accept_url
+            )))
     }
 }
 
 #[laravel::test]
-async fn custom_send_invitation_email_replaces_default_mailable() -> laravel::Result<()> {
+async fn custom_invitation_email_via_invitation_created_event() -> laravel::Result<()> {
     let app = common::configure()
+        .with_config(|config, _| {
+            config
+                .section_mut::<OrganizationConfig>()
+                .send_default_invitation_email = false;
+        })
         .with_services(|app| {
-            app.organizations()
-                .send_invitation_email(|data| async move {
-                    mail::to(laravel::mail::Address::new(&data.invitation.email))
+            app.organizations().invitation_url(|org, _inv, token| {
+                format!("https://branded.test/{}/join/{token}", org.slug)
+            });
+        })
+        .with_events(|events, _| {
+            events.listen(
+                |event: laravel::event::Event<
+                    laravel_rust_organization::events::InvitationCreated,
+                >| async move {
+                    mail::to(laravel::mail::Address::new(&event.invitation.email))
                         .queue(BrandedInviteEmail {
-                            workspace: data.organization.name,
-                            secret_token: data.token,
+                            workspace: event.organization.name.clone(),
+                            secret_token: event.token.clone(),
+                            accept_url: event.url.clone(),
+                            expires_in_hours: event.expires_in_hours,
                         })
                         .await
-                });
+                },
+            );
         })
         .create();
 
@@ -351,12 +371,17 @@ async fn custom_send_invitation_email_replaces_default_mailable() -> laravel::Re
             )
             .await?;
 
-        // Default mailable was NOT queued; our custom BrandedInviteEmail WAS queued!
+        // Default mailable was NOT queued; our InvitationCreated listener queued BrandedInviteEmail!
         assert!(mailer.queued::<OrganizationInvitationEmail>().is_empty());
         let custom = mailer.queued::<BrandedInviteEmail>();
         assert_eq!(custom.len(), 1);
         assert_eq!(custom[0].mailable().workspace, "Branded Studio");
         assert_eq!(custom[0].mailable().secret_token, created.token);
+        assert_eq!(
+            custom[0].mailable().accept_url.as_deref(),
+            Some(format!("https://branded.test/branded-studio/join/{}", created.token).as_str())
+        );
+        assert_eq!(custom[0].mailable().expires_in_hours, 48);
 
         Ok(())
     })

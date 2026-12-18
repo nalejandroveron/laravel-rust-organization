@@ -2,12 +2,13 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use laravel::auth::has_verified_email;
 use laravel::model::create;
 use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use laravel_rust_organization::{
     Invitation, InvitationStatus, Member, Organization, OrganizationConfig, OrganizationError,
-    OrganizationRole, PermissionMap, Team, TeamMember, user_has_verified_email,
+    OrganizationRole, PermissionMap, Team, TeamMember,
 };
 use serde_json::json;
 
@@ -16,8 +17,8 @@ async fn migrations_run_and_all_six_models_persist(_app: Application) -> laravel
     let user = common::create_verified_user("Alice", "alice@example.com").await?;
     let unverified = common::create_unverified_user("Bob", "bob@example.com").await?;
 
-    assert!(user_has_verified_email(&user));
-    assert!(!user_has_verified_email(&unverified));
+    assert!(has_verified_email(&user));
+    assert!(!has_verified_email(&unverified));
 
     let org = create!(Organization {
         name: "Acme Corp",

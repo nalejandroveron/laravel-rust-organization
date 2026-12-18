@@ -7,11 +7,85 @@ use serde::Serialize;
 use crate::config::OrganizationConfig;
 use crate::errors::OrganizationError;
 use crate::events::{OrganizationCreated, OrganizationDeleted, OrganizationUpdated};
-use crate::hooks::{CreateOrganizationInput, UpdateOrganizationInput};
 use crate::models::{Invitation, Member, Organization, OrganizationRole, Team};
 use crate::policies::{OrganizationAction, authorize_member_action};
 use crate::registry::OrganizationRegistry;
 use crate::user::OrganizationUser;
+
+/// Input payload for [`OrganizationManager::create`] and [`OrganizationManager::create_for_user_id`].
+#[derive(Clone, Debug)]
+pub struct CreateOrganizationInput {
+    pub name: String,
+    pub slug: String,
+    pub logo: Option<String>,
+    pub metadata: Option<serde_json::Value>,
+}
+
+impl CreateOrganizationInput {
+    pub fn new(name: impl Into<String>, slug: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            slug: slug.into(),
+            logo: None,
+            metadata: None,
+        }
+    }
+
+    /// Creates an input whose `slug` is automatically derived from `name` via [`laravel::str::Str::slug`].
+    pub fn from_name(name: impl Into<String>) -> Self {
+        use laravel::str::Str;
+        let name = name.into();
+        let slug = name.slug();
+        Self::new(name, slug)
+    }
+
+    pub fn logo(mut self, logo: impl Into<String>) -> Self {
+        self.logo = Some(logo.into());
+        self
+    }
+
+    pub fn metadata(mut self, metadata: serde_json::Value) -> Self {
+        self.metadata = Some(metadata);
+        self
+    }
+}
+
+/// Input payload for [`OrganizationManager::update`].
+#[derive(Clone, Debug, Default)]
+pub struct UpdateOrganizationInput {
+    pub name: Option<String>,
+    pub slug: Option<String>,
+    /// `Some(Some(url))` sets logo, `Some(None)` clears logo, `None` leaves unchanged.
+    pub logo: Option<Option<String>>,
+    /// `Some(Some(val))` sets metadata, `Some(None)` clears metadata, `None` leaves unchanged.
+    pub metadata: Option<Option<serde_json::Value>>,
+}
+
+impl UpdateOrganizationInput {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    pub fn slug(mut self, slug: impl Into<String>) -> Self {
+        self.slug = Some(slug.into());
+        self
+    }
+
+    pub fn logo(mut self, logo: Option<String>) -> Self {
+        self.logo = Some(logo);
+        self
+    }
+
+    pub fn metadata(mut self, metadata: Option<serde_json::Value>) -> Self {
+        self.metadata = Some(metadata);
+        self
+    }
+}
 
 /// Identifies an [`Organization`] by either its [`Uuid`] primary key or its unique `slug`.
 #[derive(Clone, Debug)]
@@ -52,7 +126,7 @@ pub struct FullOrganization {
     pub roles: Vec<OrganizationRole>,
 }
 
-/// Service managing [`Organization`] lifecycle, slug validation, limits, hooks, and events.
+/// Service managing [`Organization`] lifecycle, slug validation, limits, and events.
 #[derive(Clone, Default)]
 pub struct OrganizationManager;
 
@@ -71,8 +145,8 @@ impl OrganizationManager {
         Ok(!exists)
     }
 
-    /// Creates a new organization owned by `user`, enforcing eligibility, creation limits,
-    /// slug uniqueness, `before_create_organization` hooks, and dispatching [`OrganizationCreated`].
+    /// Creates a new organization owned by `user`, enforcing creation limits,
+    /// slug uniqueness, and dispatching [`OrganizationCreated`].
     pub async fn create<U: OrganizationUser>(
         &self,
         user: &U,
@@ -87,7 +161,7 @@ impl OrganizationManager {
     pub async fn create_for_user_id(
         &self,
         user_id: impl Into<String>,
-        mut input: CreateOrganizationInput,
+        input: CreateOrganizationInput,
     ) -> laravel::Result<(Organization, Member)> {
         let user_id = user_id.into();
         let config = laravel::config();
@@ -95,7 +169,7 @@ impl OrganizationManager {
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
 
         // 1. Enforce organization creation limit.
-        let limit = match &registry.hooks().organization_limit {
+        let limit = match &registry.resolvers().organization_limit {
             Some(resolver) => resolver(user_id.clone()).await?,
             None => org_config.organization_limit,
         };
@@ -109,14 +183,8 @@ impl OrganizationManager {
             }
         }
 
-        // 2. Run before_create_organization hooks (may transform input or reject).
-        for hook in &registry.hooks().before_create_organization {
-            input = hook(input, user_id.clone()).await?;
-        }
-
-        // 4. Validate and normalize slug after hooks.
+        // 2. Validate and normalize slug.
         let normalized_slug = validate_and_normalize_slug(&input.slug)?;
-        input.slug = normalized_slug.clone();
 
         let slug_taken = Organization::query()
             .filter(Organization::slug.eq(&normalized_slug))
@@ -288,21 +356,16 @@ impl OrganizationManager {
         &self,
         actor: &U,
         organization_id: Uuid,
-        mut input: UpdateOrganizationInput,
+        input: UpdateOrganizationInput,
     ) -> laravel::Result<Organization> {
         let mut org = find_organization(OrganizationIdentifier::Id(organization_id)).await?;
         let actor_id = actor.organization_user_id();
-        let member = require_member_action(
+        require_member_action(
             &actor_id,
             organization_id,
             OrganizationAction::OrganizationUpdate,
         )
         .await?;
-
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        for hook in &registry.hooks().before_update_organization {
-            input = hook(input, org.clone(), member.clone()).await?;
-        }
 
         let next_name = input
             .name
@@ -358,17 +421,12 @@ impl OrganizationManager {
     ) -> laravel::Result<Organization> {
         let org = find_organization(OrganizationIdentifier::Id(organization_id)).await?;
         let actor_id = actor.organization_user_id();
-        let member = require_member_action(
+        require_member_action(
             &actor_id,
             organization_id,
             OrganizationAction::OrganizationDelete,
         )
         .await?;
-
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        for hook in &registry.hooks().before_delete_organization {
-            hook(org.clone(), member.clone()).await?;
-        }
 
         db::transaction(async |_| -> laravel::Result<Organization> {
             org.clone().delete().await?;
@@ -495,5 +553,32 @@ mod tests {
             OrganizationIdentifier::from(String::from("beta")),
             OrganizationIdentifier::Slug(s) if s == "beta"
         ));
+    }
+
+    #[test]
+    fn input_builders_populate_fields() {
+        let create = CreateOrganizationInput::from_name("Acme & Co.!")
+            .logo("https://cdn.test/logo.png")
+            .metadata(serde_json::json!({ "tier": "enterprise" }));
+        assert_eq!(create.name, "Acme & Co.!");
+        assert_eq!(create.slug, "acme-co");
+        assert_eq!(create.logo.as_deref(), Some("https://cdn.test/logo.png"));
+        assert_eq!(
+            create.metadata,
+            Some(serde_json::json!({ "tier": "enterprise" }))
+        );
+
+        let update = UpdateOrganizationInput::new()
+            .name("Renamed")
+            .slug("renamed")
+            .logo(None)
+            .metadata(Some(serde_json::json!({ "active": true })));
+        assert_eq!(update.name.as_deref(), Some("Renamed"));
+        assert_eq!(update.slug.as_deref(), Some("renamed"));
+        assert_eq!(update.logo, Some(None));
+        assert_eq!(
+            update.metadata,
+            Some(Some(serde_json::json!({ "active": true })))
+        );
     }
 }

@@ -1,3 +1,4 @@
+use laravel::auth::has_verified_email;
 use laravel::db;
 use laravel::event;
 use laravel::mail::{self, Address};
@@ -11,11 +12,7 @@ use crate::errors::OrganizationError;
 use crate::events::{
     InvitationAccepted, InvitationCanceled, InvitationCreated, InvitationRejected, MemberAdded,
 };
-use crate::hooks::CreateInvitationHookData;
-use crate::mail::{
-    InvitationMailData, OrganizationInvitationEmail, generate_invitation_token,
-    hash_invitation_token,
-};
+use crate::mail::{OrganizationInvitationEmail, generate_invitation_token, hash_invitation_token};
 use crate::models::{
     Invitation, InvitationStatus, Member, Team, TeamMember, format_roles, parse_roles,
 };
@@ -24,7 +21,7 @@ use crate::registry::OrganizationRegistry;
 use crate::services::organizations::{
     OrganizationIdentifier, find_organization, require_member_action,
 };
-use crate::user::{OrganizationUser, normalize_email, user_has_verified_email};
+use crate::user::{OrganizationUser, normalize_email};
 
 /// Input payload for [`InvitationManager::invite`].
 #[derive(Clone, Debug)]
@@ -130,26 +127,14 @@ impl InvitationManager {
         let org_config = config.section::<OrganizationConfig>();
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
 
-        let initial_roles = input
+        let roles = input
             .roles
             .unwrap_or_else(|| vec![org_config.default_member_role.clone()]);
 
         let expires_at: laravel::time::Timestamp =
             (laravel::now() + (org_config.invitation_expires_in_secs as i64).seconds()).into();
-
-        let mut hook_data = CreateInvitationHookData {
-            email: normalize_email(&input.email),
-            roles: initial_roles,
-            team_id: input.team_id,
-            expires_at,
-        };
-
-        for hook in &registry.hooks().before_create_invitation {
-            hook_data = hook(hook_data, org.clone()).await?;
-        }
-
-        let email = normalize_email(&hook_data.email);
-        let formatted_roles = format_roles(&hook_data.roles);
+        let email = normalize_email(&input.email);
+        let formatted_roles = format_roles(&roles);
         let role_refs = parse_roles(&formatted_roles);
         validate_roles_exist(
             registry.access_control_ref(),
@@ -165,7 +150,7 @@ impl InvitationManager {
         }
 
         // Validate optional team_id.
-        if let Some(team_id) = hook_data.team_id {
+        if let Some(team_id) = input.team_id {
             if !org_config.teams_enabled {
                 return Err(OrganizationError::TeamsDisabled.into());
             }
@@ -176,7 +161,7 @@ impl InvitationManager {
                 .await?
                 .ok_or(OrganizationError::TeamNotFound)?;
 
-            let team_limit = match &registry.hooks().maximum_members_per_team {
+            let team_limit = match &registry.resolvers().maximum_members_per_team {
                 Some(resolver) => resolver(org.clone(), team.clone()).await?,
                 None => org_config.maximum_members_per_team,
             };
@@ -213,7 +198,7 @@ impl InvitationManager {
         }
 
         // Enforce inviter pending invitation limit.
-        let inv_limit = match &registry.hooks().invitation_limit {
+        let inv_limit = match &registry.resolvers().invitation_limit {
             Some(resolver) => resolver(inviter_id.clone(), org.clone()).await?,
             None => org_config.invitation_limit,
         };
@@ -241,59 +226,50 @@ impl InvitationManager {
         let (plaintext_token, token_hash) = generate_invitation_token();
         let inviter_email = inviter.organization_email().to_owned();
         let inviter_name = inviter.organization_display_name().map(str::to_owned);
-
-        let invitation = db::transaction(async |_| -> laravel::Result<Invitation> {
-            if should_cancel_existing {
-                for mut old in active_existing.clone() {
-                    update!(old {
-                        status: InvitationStatus::Canceled,
-                    })
-                    .await?;
-                }
-            }
-
-            let created = create!(Invitation {
-                organization_id,
-                email: &email,
-                role: &formatted_roles,
-                status: InvitationStatus::Pending,
-                token_hash: &token_hash,
-                team_id: hook_data.team_id,
-                inviter_id: &inviter_id,
-                expires_at: hook_data.expires_at,
-            })
-            .await?;
-
-            event::dispatch(InvitationCreated {
-                organization: org.clone(),
-                invitation: created.clone(),
-                token: plaintext_token.clone(),
-                inviter_user_id: inviter_id.clone(),
-                inviter_email: inviter_email.clone(),
-                inviter_name: inviter_name.clone(),
-            })
-            .await?;
-
-            Ok(created)
-        })
-        .await?;
-
-        let url = registry.build_invitation_url(&org, &invitation, &plaintext_token);
         let expires_in_hours = (org_config.invitation_expires_in_secs / 3600).max(1);
 
-        if let Some(custom_sender) = &registry.hooks().send_invitation_email {
-            custom_sender(InvitationMailData {
-                organization: org.clone(),
-                invitation: invitation.clone(),
-                token: plaintext_token.clone(),
-                url,
-                inviter_user_id: inviter_id.clone(),
-                inviter_email,
-                inviter_name,
-                expires_in_hours,
+        let (invitation, url) =
+            db::transaction(async |_| -> laravel::Result<(Invitation, Option<String>)> {
+                if should_cancel_existing {
+                    for mut old in active_existing.clone() {
+                        update!(old {
+                            status: InvitationStatus::Canceled,
+                        })
+                        .await?;
+                    }
+                }
+
+                let created = create!(Invitation {
+                    organization_id,
+                    email: &email,
+                    role: &formatted_roles,
+                    status: InvitationStatus::Pending,
+                    token_hash: &token_hash,
+                    team_id: input.team_id,
+                    inviter_id: &inviter_id,
+                    expires_at,
+                })
+                .await?;
+
+                let url = registry.build_invitation_url(&org, &created, &plaintext_token);
+
+                event::dispatch(InvitationCreated {
+                    organization: org.clone(),
+                    invitation: created.clone(),
+                    token: plaintext_token.clone(),
+                    url: url.clone(),
+                    inviter_user_id: inviter_id.clone(),
+                    inviter_email: inviter_email.clone(),
+                    inviter_name: inviter_name.clone(),
+                    expires_in_hours,
+                })
+                .await?;
+
+                Ok((created, url))
             })
             .await?;
-        } else if org_config.send_default_invitation_email {
+
+        if org_config.send_default_invitation_email {
             let mailable = OrganizationInvitationEmail {
                 invitation_id: invitation.id,
                 organization_id: org.id,
@@ -335,7 +311,7 @@ impl InvitationManager {
         let org_config = config.section::<OrganizationConfig>();
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
 
-        if org_config.require_email_verification_on_invitation && !user_has_verified_email(user) {
+        if org_config.require_email_verification_on_invitation && !has_verified_email(user) {
             return Err(OrganizationError::EmailVerificationRequired.into());
         }
 
@@ -362,7 +338,7 @@ impl InvitationManager {
         }
 
         // Enforce membership limit.
-        let limit = match &registry.hooks().membership_limit {
+        let limit = match &registry.resolvers().membership_limit {
             Some(resolver) => resolver(org.clone()).await?,
             None => org_config.membership_limit,
         };
@@ -386,7 +362,7 @@ impl InvitationManager {
                     .await?;
 
                 if let Some(team) = team {
-                    let team_limit = match &registry.hooks().maximum_members_per_team {
+                    let team_limit = match &registry.resolvers().maximum_members_per_team {
                         Some(resolver) => resolver(org.clone(), team.clone()).await?,
                         None => org_config.maximum_members_per_team,
                     };
@@ -409,10 +385,6 @@ impl InvitationManager {
         } else {
             None
         };
-
-        for hook in &registry.hooks().before_accept_invitation {
-            hook(invitation.clone(), org.clone()).await?;
-        }
 
         db::transaction(async |_| -> laravel::Result<(Invitation, Member)> {
             update!(invitation {
@@ -474,9 +446,8 @@ impl InvitationManager {
 
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
 
-        if org_config.require_email_verification_on_invitation && !user_has_verified_email(user) {
+        if org_config.require_email_verification_on_invitation && !has_verified_email(user) {
             return Err(OrganizationError::EmailVerificationRequired.into());
         }
 
@@ -490,10 +461,6 @@ impl InvitationManager {
 
         if invitation.expires_at <= laravel::now().into() {
             return Err(OrganizationError::InvitationExpired.into());
-        }
-
-        for hook in &registry.hooks().before_reject_invitation {
-            hook(invitation.clone(), org.clone()).await?;
         }
 
         let user_id = user.organization_user_id();
@@ -531,11 +498,6 @@ impl InvitationManager {
             return Err(OrganizationError::InvitationNotPending.into());
         }
 
-        let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
-        for hook in &registry.hooks().before_cancel_invitation {
-            hook(invitation.clone(), org.clone()).await?;
-        }
-
         db::transaction(async |_| -> laravel::Result<Invitation> {
             update!(invitation {
                 status: InvitationStatus::Canceled,
@@ -570,8 +532,7 @@ impl InvitationManager {
 
         // 1. Recipient check.
         if normalize_email(user.organization_email()) == invitation.email {
-            if org_config.require_email_verification_on_invitation && !user_has_verified_email(user)
-            {
+            if org_config.require_email_verification_on_invitation && !has_verified_email(user) {
                 return Err(OrganizationError::EmailVerificationRequired.into());
             }
             return Ok(invitation);
@@ -632,13 +593,13 @@ impl InvitationManager {
 
     /// Lists all active (pending, non-expired) invitations addressed to `user`'s email.
     ///
-    /// **Always** enforces [`user_has_verified_email`] (matching Better Auth's
+    /// **Always** enforces [`laravel::auth::has_verified_email`] (matching Better Auth's
     /// CVE-2026-53514 enumeration protection).
     pub async fn list_for_user<U: OrganizationUser>(
         &self,
         user: &U,
     ) -> laravel::Result<Vec<Invitation>> {
-        if !user_has_verified_email(user) {
+        if !has_verified_email(user) {
             return Err(OrganizationError::EmailVerificationRequired.into());
         }
 
