@@ -1,0 +1,18 @@
+name: Feature Request
+description: Propose a new capability or Laravel primitive integration
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What multi-tenancy or organization workflow are you trying to build?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API / Design
+      description: Describe the API, middleware, or Laravel primitive you'd expect.
+    validations:
+      required: false

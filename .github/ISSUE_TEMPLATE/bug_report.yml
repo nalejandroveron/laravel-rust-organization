@@ -1,0 +1,25 @@
+name: Bug Report
+description: Report a bug in laravel-rust-organization
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the unexpected behavior clearly.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal Reproduction
+      description: Share the route, service call, or test case that reproduces the issue.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Crate & Rust Versions
+      placeholder: "laravel-rust-organization 0.1.0, laravel-rust 0.4.x, rustc 1.xx"
+    validations:
+      required: true

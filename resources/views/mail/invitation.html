@@ -1,0 +1,17 @@
+{% extends "laravel::mail.message" %}
+
+{% block content %}
+# You've been invited to join {{ organization_name }}
+
+{% if inviter_name %}
+**{{ inviter_name }}** invited you to join **{{ organization_name }}** as `{{ role }}`.
+{% else %}
+You have been invited to join **{{ organization_name }}** as `{{ role }}`.
+{% endif %}
+
+{% if url %}
+{{ mail.button("Accept Invitation", url) }}
+{% endif %}
+
+This invitation expires in {{ expires_in_hours }} hours. If you were not expecting this invitation, you can safely ignore this email.
+{% endblock %}
