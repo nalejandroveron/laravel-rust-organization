@@ -44,8 +44,8 @@ impl OrganizationUser for UuidUser {
         &self.email
     }
 
-    fn organization_display_name(&self) -> Option<&str> {
-        Some(&self.name)
+    fn organization_display_name(&self) -> Option<String> {
+        Some(self.name.clone())
     }
 }
 
@@ -71,8 +71,8 @@ impl OrganizationUser for StringUser {
         &self.email
     }
 
-    fn organization_display_name(&self) -> Option<&str> {
-        Some(&self.name)
+    fn organization_display_name(&self) -> Option<String> {
+        Some(self.name.clone())
     }
 }
 

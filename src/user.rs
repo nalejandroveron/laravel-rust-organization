@@ -734,11 +734,15 @@ impl Decode for UserId {
 ///         &self.email
 ///     }
 ///
-///     fn organization_display_name(&self) -> Option<&str> {
-///         Some(&self.name)
+///     fn organization_display_name(&self) -> Option<String> {
+///         Some(self.name.clone())
 ///     }
 /// }
 /// ```
+///
+/// Returning an owned `Option<String>` also supports computed display names for `User` models
+/// without a single `name` column (for example,
+/// `Some(format!("{} {}", self.first_name, self.last_name))`).
 pub trait OrganizationUser: Authenticatable + Model + Clone + Send + Sync + 'static {
     /// Typed identifier for this user (`u64`, `i64`, `Uuid`, `Ulid`, or `String`).
     ///
@@ -751,7 +755,10 @@ pub trait OrganizationUser: Authenticatable + Model + Clone + Send + Sync + 'sta
     fn organization_email(&self) -> &str;
 
     /// Optional display name for invitation emails and audit events.
-    fn organization_display_name(&self) -> Option<&str> {
+    ///
+    /// Return a stored field (`Some(self.name.clone())`), a computed display name
+    /// (`Some(format!("{} {}", self.first_name, self.last_name))`), or `None` (the default).
+    fn organization_display_name(&self) -> Option<String> {
         None
     }
 }
@@ -824,5 +831,112 @@ mod tests {
             assert!(!kind.is_compatible_with_db_type("bigint unsigned"));
             assert!(!kind.is_compatible_with_db_type("uuid"));
         }
+    }
+
+    #[test]
+    fn organization_display_name_supports_computed_cloned_and_default_none() {
+        use laravel::auth::RememberToken;
+        use laravel::hash::PasswordHash;
+        use laravel::model::model;
+
+        #[model(table = "split_name_users")]
+        #[derive(Authenticatable)]
+        struct SplitNameUser {
+            id: u64,
+            first_name: String,
+            last_name: String,
+            email: String,
+            #[serde(skip)]
+            password: PasswordHash,
+            #[serde(skip)]
+            remember_token: Option<RememberToken>,
+        }
+
+        impl OrganizationUser for SplitNameUser {
+            fn organization_email(&self) -> &str {
+                &self.email
+            }
+
+            fn organization_display_name(&self) -> Option<String> {
+                Some(format!("{} {}", self.first_name, self.last_name))
+            }
+        }
+
+        #[model(table = "single_name_users")]
+        #[derive(Authenticatable)]
+        struct SingleNameUser {
+            id: u64,
+            name: String,
+            email: String,
+            #[serde(skip)]
+            password: PasswordHash,
+            #[serde(skip)]
+            remember_token: Option<RememberToken>,
+        }
+
+        impl OrganizationUser for SingleNameUser {
+            fn organization_email(&self) -> &str {
+                &self.email
+            }
+
+            fn organization_display_name(&self) -> Option<String> {
+                Some(self.name.clone())
+            }
+        }
+
+        #[model(table = "default_display_name_users")]
+        #[derive(Authenticatable)]
+        struct DefaultDisplayNameUser {
+            id: u64,
+            email: String,
+            #[serde(skip)]
+            password: PasswordHash,
+            #[serde(skip)]
+            remember_token: Option<RememberToken>,
+        }
+
+        impl OrganizationUser for DefaultDisplayNameUser {
+            fn organization_email(&self) -> &str {
+                &self.email
+            }
+        }
+
+        let password = PasswordHash::from("hashed-password");
+
+        let split_user = SplitNameUser {
+            id: 1,
+            first_name: "Ada".into(),
+            last_name: "Lovelace".into(),
+            email: "ada@example.com".into(),
+            password: password.clone(),
+            remember_token: None,
+            __connection: Default::default(),
+        };
+        assert_eq!(
+            split_user.organization_display_name(),
+            Some("Ada Lovelace".to_owned())
+        );
+
+        let single_user = SingleNameUser {
+            id: 2,
+            name: "Grace Hopper".into(),
+            email: "grace@example.com".into(),
+            password: password.clone(),
+            remember_token: None,
+            __connection: Default::default(),
+        };
+        assert_eq!(
+            single_user.organization_display_name(),
+            Some("Grace Hopper".to_owned())
+        );
+
+        let default_user = DefaultDisplayNameUser {
+            id: 3,
+            email: "anon@example.com".into(),
+            password,
+            remember_token: None,
+            __connection: Default::default(),
+        };
+        assert_eq!(default_user.organization_display_name(), None);
     }
 }

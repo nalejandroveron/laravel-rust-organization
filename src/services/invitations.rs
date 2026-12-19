@@ -224,7 +224,7 @@ impl InvitationManager {
 
         let (plaintext_token, token_hash) = generate_invitation_token();
         let inviter_email = inviter.organization_email().to_owned();
-        let inviter_name = inviter.organization_display_name().map(str::to_owned);
+        let inviter_name = inviter.organization_display_name();
         let expires_in_hours = (org_config.invitation_expires_in_secs / 3600).max(1);
 
         let (invitation, url) =
