@@ -51,10 +51,7 @@ async fn all_six_policies_cover_disabled_guards_roles_and_outsider_404(
         .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
         .await?;
     let regular_member = members
-        .add_member(
-            org.id,
-            AddMemberInput::new(member_user.id, "member"),
-        )
+        .add_member(org.id, AddMemberInput::new(member_user.id, "member"))
         .await?;
 
     // Organization::member_for & Member::has_permission helpers.
@@ -203,10 +200,7 @@ async fn team_and_role_policies_allow_when_enabled() -> laravel::Result<()> {
             )
             .await?;
         members
-            .add_member(
-                org.id,
-                AddMemberInput::new(member_user.id, "member"),
-            )
+            .add_member(org.id, AddMemberInput::new(member_user.id, "member"))
             .await?;
         let team = teams.create_team(&owner, org.id, "Ops").await?;
         let role = roles

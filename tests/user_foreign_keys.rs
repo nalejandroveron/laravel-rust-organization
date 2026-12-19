@@ -183,7 +183,10 @@ async fn u64_users_have_real_fks_native_joins_and_cascade_semantics(
     );
 
     members
-        .add_member(org.id, AddMemberInput::new(admin.id, "admin").team_id(team.id))
+        .add_member(
+            org.id,
+            AddMemberInput::new(admin.id, "admin").team_id(team.id),
+        )
         .await?;
 
     let created_inv = invitations
@@ -193,7 +196,10 @@ async fn u64_users_have_real_fks_native_joins_and_cascade_semantics(
             CreateInvitationInput::new("fk-invitee@example.com").role("member"),
         )
         .await?;
-    assert_eq!(created_inv.invitation.inviter_id, Some(UserId::Unsigned(admin.id)));
+    assert_eq!(
+        created_inv.invitation.inviter_id,
+        Some(UserId::Unsigned(admin.id))
+    );
 
     // 3. Native SQL JOIN with zero casts.
     let joined: Vec<(UserId, String, String)> = db::table("members")
@@ -246,7 +252,9 @@ async fn u64_users_have_real_fks_native_joins_and_cascade_semantics(
     assert_eq!(persisted_inv.inviter_id, None);
 
     // Invitee can still accept the invitation after the inviter was deleted!
-    let (_accepted, new_member) = invitations.accept(&invitee, created_inv.invitation.id).await?;
+    let (_accepted, new_member) = invitations
+        .accept(&invitee, created_inv.invitation.id)
+        .await?;
     assert_eq!(new_member.user_id, UserId::Unsigned(invitee.id));
 
     Ok(())
@@ -435,7 +443,9 @@ async fn migration_fails_clearly_when_users_table_does_not_exist() {
 
     let msg = format!("{err:?}");
     assert!(
-        msg.contains("Table `users`") && msg.contains("does not exist") && msg.contains("2026_01_01_000002"),
+        msg.contains("Table `users`")
+            && msg.contains("does not exist")
+            && msg.contains("2026_01_01_000002"),
         "unexpected error message: {msg}"
     );
 }
@@ -480,7 +490,9 @@ async fn migration_fails_clearly_when_user_pk_type_mismatches_model() {
 
     let msg = format!("{err:?}");
     assert!(
-        msg.contains("Column type mismatch") && msg.contains("users.id") && msg.contains("unsigned integer"),
+        msg.contains("Column type mismatch")
+            && msg.contains("users.id")
+            && msg.contains("unsigned integer"),
         "unexpected error message: {msg}"
     );
 }
@@ -538,7 +550,10 @@ async fn runtime_rejects_mismatched_user_id_variant_and_bad_parse(
 
     let owner = common::create_verified_user("Owner", "mismatch-owner@example.com").await?;
     let (org, _) = orgs
-        .create(&owner, CreateOrganizationInput::new("Mismatch Org", "mismatch-org"))
+        .create(
+            &owner,
+            CreateOrganizationInput::new("Mismatch Org", "mismatch-org"),
+        )
         .await?;
     let team = teams.create_team(&owner, org.id, "Ops").await?;
 

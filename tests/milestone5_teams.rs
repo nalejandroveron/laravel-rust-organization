@@ -87,9 +87,7 @@ async fn teams_full_lifecycle_limits_and_team_invitations() -> laravel::Result<(
         ));
 
         // Add owner to eng team.
-        teams
-            .add_team_member(&owner, eng.id, owner.id)
-            .await?;
+        teams.add_team_member(&owner, eng.id, owner.id).await?;
 
         // Invite Alice targeting `eng` team; accepting adds her to both org and `eng` team!
         let alice_inv = invitations

@@ -460,20 +460,22 @@ impl UserId {
         match schema.kind {
             UserKeyKind::UnsignedBigInt
             | UserKeyKind::UnsignedInt
-            | UserKeyKind::UnsignedSmallInt => raw.parse::<u64>().map(Self::Unsigned).map_err(|e| {
-                OrganizationError::InvalidUserId(format!(
-                    "`{raw}` is not a valid unsigned integer for `{}.{}`: {e}",
-                    schema.table, schema.column
-                ))
-            }),
-            UserKeyKind::SignedBigInt
-            | UserKeyKind::SignedInt
-            | UserKeyKind::SignedSmallInt => raw.parse::<i64>().map(Self::Signed).map_err(|e| {
-                OrganizationError::InvalidUserId(format!(
-                    "`{raw}` is not a valid signed integer for `{}.{}`: {e}",
-                    schema.table, schema.column
-                ))
-            }),
+            | UserKeyKind::UnsignedSmallInt => {
+                raw.parse::<u64>().map(Self::Unsigned).map_err(|e| {
+                    OrganizationError::InvalidUserId(format!(
+                        "`{raw}` is not a valid unsigned integer for `{}.{}`: {e}",
+                        schema.table, schema.column
+                    ))
+                })
+            }
+            UserKeyKind::SignedBigInt | UserKeyKind::SignedInt | UserKeyKind::SignedSmallInt => {
+                raw.parse::<i64>().map(Self::Signed).map_err(|e| {
+                    OrganizationError::InvalidUserId(format!(
+                        "`{raw}` is not a valid signed integer for `{}.{}`: {e}",
+                        schema.table, schema.column
+                    ))
+                })
+            }
             UserKeyKind::Uuid => raw.parse::<Uuid>().map(Self::Uuid).map_err(|e| {
                 OrganizationError::InvalidUserId(format!(
                     "`{raw}` is not a valid UUID for `{}.{}`: {e}",
@@ -512,9 +514,7 @@ impl UserId {
             | UserKeyKind::UnsignedSmallInt => {
                 Self::Unsigned((uuid.as_u128() as u32).max(1) as u64)
             }
-            UserKeyKind::SignedBigInt
-            | UserKeyKind::SignedInt
-            | UserKeyKind::SignedSmallInt => {
+            UserKeyKind::SignedBigInt | UserKeyKind::SignedInt | UserKeyKind::SignedSmallInt => {
                 Self::Signed(((uuid.as_u128() as u32) & 0x7fff_ffff).max(1) as i64)
             }
             UserKeyKind::Uuid => Self::Uuid(uuid),
@@ -653,9 +653,9 @@ impl Nullable for UserId {
             UserKeyKind::UnsignedBigInt
             | UserKeyKind::UnsignedInt
             | UserKeyKind::UnsignedSmallInt => Value::UnsignedInteger(None),
-            UserKeyKind::SignedBigInt
-            | UserKeyKind::SignedInt
-            | UserKeyKind::SignedSmallInt => Value::BigInteger(None),
+            UserKeyKind::SignedBigInt | UserKeyKind::SignedInt | UserKeyKind::SignedSmallInt => {
+                Value::BigInteger(None)
+            }
             UserKeyKind::Uuid => Value::Uuid(None),
             UserKeyKind::Ulid => Value::Ulid(None),
             UserKeyKind::String => Value::Text(None),
@@ -695,9 +695,9 @@ impl Decode for UserId {
             UserKeyKind::UnsignedBigInt
             | UserKeyKind::UnsignedInt
             | UserKeyKind::UnsignedSmallInt => Ok(Self::Unsigned(u64::decode(row, index)?)),
-            UserKeyKind::SignedBigInt
-            | UserKeyKind::SignedInt
-            | UserKeyKind::SignedSmallInt => Ok(Self::Signed(i64::decode(row, index)?)),
+            UserKeyKind::SignedBigInt | UserKeyKind::SignedInt | UserKeyKind::SignedSmallInt => {
+                Ok(Self::Signed(i64::decode(row, index)?))
+            }
             UserKeyKind::Uuid => Ok(Self::Uuid(Uuid::decode(row, index)?)),
             UserKeyKind::Ulid => Ok(Self::Ulid(Ulid::decode(row, index)?)),
             UserKeyKind::String => Ok(Self::Text(String::decode(row, index)?)),

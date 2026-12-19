@@ -54,10 +54,7 @@ async fn organization_crud_and_slug_validation(app: Application) -> laravel::Res
         .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
         .await?;
     members
-        .add_member(
-            org.id,
-            AddMemberInput::new(regular.id, "member"),
-        )
+        .add_member(org.id, AddMemberInput::new(regular.id, "member"))
         .await?;
 
     // Member can fetch org; outsider gets OrganizationNotFound.

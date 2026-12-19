@@ -456,10 +456,7 @@ async fn access_control_customizations_govern_policies_services_and_member_helpe
             .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
             .await?;
         let billing_member = members
-            .add_member(
-                org.id,
-                AddMemberInput::new(billing.id, "billing"),
-            )
+            .add_member(org.id, AddMemberInput::new(billing.id, "billing"))
             .await?;
 
         // Single source of truth: policies, Member::has_permission, and managers all agree.
@@ -555,16 +552,10 @@ async fn custom_laravel_policy_refines_static_rbac_with_contextual_rules() -> la
             )
             .await?;
         members
-            .add_member(
-                active_org.id,
-                AddMemberInput::new(billing.id, "billing"),
-            )
+            .add_member(active_org.id, AddMemberInput::new(billing.id, "billing"))
             .await?;
         members
-            .add_member(
-                frozen_org.id,
-                AddMemberInput::new(billing.id, "billing"),
-            )
+            .add_member(frozen_org.id, AddMemberInput::new(billing.id, "billing"))
             .await?;
 
         // Static RBAC grants billing access on the active org.

@@ -123,9 +123,7 @@ async fn web_session_active_org_team_and_revocation_cleanup() -> laravel::Result
                 .await?;
 
             let eng = teams.create_team(&owner, org1.id, "Engineering").await?;
-            teams
-                .add_team_member(&owner, eng.id, alice.id)
-                .await?;
+            teams.add_team_member(&owner, eng.id, alice.id).await?;
 
             Ok((owner, alice, org1, org2, eng))
         })
@@ -347,19 +345,14 @@ async fn stateless_api_headers_route_param_role_and_dynamic_permission_middlewar
                 .await?;
 
             members
-                .add_member(
-                    org.id,
-                    AddMemberInput::new(publisher.id, "publisher"),
-                )
+                .add_member(org.id, AddMemberInput::new(publisher.id, "publisher"))
                 .await?;
             members
                 .add_member(org.id, AddMemberInput::new(viewer.id, "member"))
                 .await?;
 
             let eng = teams.create_team(&owner, org.id, "Core").await?;
-            teams
-                .add_team_member(&owner, eng.id, publisher.id)
-                .await?;
+            teams.add_team_member(&owner, eng.id, publisher.id).await?;
 
             Ok((org, eng, owner, publisher, viewer, outsider))
         })
