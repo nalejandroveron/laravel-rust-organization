@@ -6,7 +6,7 @@ Headless organizations, memberships, teams, invitations, feature flags, and poli
 
 ```toml
 [dependencies]
-laravel-rust-organization = "0.3"
+laravel-rust-organization = "0.4"
 ```
 
 ---
