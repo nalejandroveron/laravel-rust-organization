@@ -153,6 +153,10 @@ pub enum OrganizationError {
     #[error("Feature `{0}` is not active for this tenant.")]
     #[status(403)]
     FeatureInactive(String),
+
+    #[error("Invalid user identifier: {0}")]
+    #[status(422)]
+    InvalidUserId(String),
 }
 
 impl OrganizationError {
@@ -195,6 +199,7 @@ impl OrganizationError {
             Self::AlreadyATeamMember => "already_a_team_member",
             Self::TeamMemberNotFound => "team_member_not_found",
             Self::FeatureInactive(_) => "feature_inactive",
+            Self::InvalidUserId(_) => "invalid_user_id",
         }
     }
 }
@@ -265,6 +270,7 @@ mod tests {
             OrganizationError::AlreadyATeamMember,
             OrganizationError::TeamMemberNotFound,
             OrganizationError::FeatureInactive("ai".into()),
+            OrganizationError::InvalidUserId("expected u64".into()),
         ];
 
         let mut seen = HashSet::new();
@@ -278,6 +284,6 @@ mod tests {
             assert!(seen.insert(code), "duplicate error code `{code}`");
             assert!(!err.to_string().is_empty(), "empty display for {err:?}");
         }
-        assert_eq!(seen.len(), 36);
+        assert_eq!(seen.len(), 37);
     }
 }

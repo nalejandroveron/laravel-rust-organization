@@ -51,12 +51,12 @@ async fn organization_crud_and_slug_validation(app: Application) -> laravel::Res
 
     // Add admin & regular member.
     members
-        .add_member(org.id, AddMemberInput::new(admin.id.to_string(), "admin"))
+        .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
         .await?;
     members
         .add_member(
             org.id,
-            AddMemberInput::new(regular.id.to_string(), "member"),
+            AddMemberInput::new(regular.id, "member"),
         )
         .await?;
 
@@ -135,10 +135,10 @@ async fn member_role_escalation_and_last_owner_invariants(app: Application) -> l
         )
         .await?;
     let admin_member = members
-        .add_member(org.id, AddMemberInput::new(admin.id.to_string(), "admin"))
+        .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
         .await?;
     let bob_member = members
-        .add_member(org.id, AddMemberInput::new(bob.id.to_string(), "member"))
+        .add_member(org.id, AddMemberInput::new(bob.id, "member"))
         .await?;
 
     // Admin cannot promote Bob to owner.
@@ -197,10 +197,10 @@ async fn member_role_escalation_and_last_owner_invariants(app: Application) -> l
         .paginate(&admin, org.id, 10, Some(1), Some("owner"), false)
         .await?;
     assert_eq!(only_owners.total(), 1);
-    assert_eq!(only_owners.items()[0].user_id, admin.id.to_string());
+    assert_eq!(only_owners.items()[0].user_id, admin.id.into());
 
     // remove_user_from_all cleans up Bob.
-    let removed_count = members.remove_user_from_all(&bob.id.to_string()).await?;
+    let removed_count = members.remove_user_from_all(bob.id).await?;
     assert_eq!(removed_count, 1);
 
     Ok(())
@@ -285,10 +285,10 @@ async fn dynamic_limits_and_events_work_together() -> laravel::Result<()> {
 
         // Membership limit = 2: 2nd member allowed, 3rd blocked.
         let m2 = members
-            .add_member(org.id, AddMemberInput::new(u2.id.to_string(), "member"))
+            .add_member(org.id, AddMemberInput::new(u2.id, "member"))
             .await?;
         let err = members
-            .add_member(org.id, AddMemberInput::new(u3.id.to_string(), "member"))
+            .add_member(org.id, AddMemberInput::new(u3.id, "member"))
             .await
             .unwrap_err();
         assert!(matches!(

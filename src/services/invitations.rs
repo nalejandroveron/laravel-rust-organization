@@ -212,7 +212,7 @@ impl InvitationManager {
             let canceling_by_inviter = if should_cancel_existing {
                 active_existing
                     .iter()
-                    .filter(|inv| inv.inviter_id == inviter_id)
+                    .filter(|inv| inv.inviter_id.as_ref() == Some(&inviter_id))
                     .count() as u64
             } else {
                 0
@@ -245,7 +245,7 @@ impl InvitationManager {
                     status: InvitationStatus::Pending,
                     token_hash: &token_hash,
                     team_id: input.team_id,
-                    inviter_id: &inviter_id,
+                    inviter_id: Some(inviter_id.clone()),
                     expires_at,
                 })
                 .await?;
@@ -417,7 +417,7 @@ impl InvitationManager {
             event::dispatch(MemberAdded {
                 organization: org.clone(),
                 member: member.clone(),
-                actor_user_id: Some(invitation.inviter_id.clone()),
+                actor_user_id: invitation.inviter_id.clone(),
             })
             .await?;
 

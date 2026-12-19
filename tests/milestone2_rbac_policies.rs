@@ -8,9 +8,9 @@ use laravel::time::ToSpan;
 use laravel_rust_organization::{
     AccessControl, AddMemberInput, CreateOrganizationInput, Invitation, InvitationStatus, Member,
     MemberManager, Organization, OrganizationAction, OrganizationConfig, OrganizationError,
-    OrganizationManager, OrganizationPolicy, OrganizationRolePolicy, PermissionRequest,
-    RegistersOrganizations, RoleManager, TeamManager, TeamPolicy, UpdateOrganizationInput,
-    authorize_member_action,
+    OrganizationManager, OrganizationPolicy, OrganizationRolePolicy, OrganizationUser,
+    PermissionRequest, RegistersOrganizations, RoleManager, TeamManager, TeamPolicy,
+    UpdateOrganizationInput, authorize_member_action,
 };
 use serde_json::json;
 
@@ -98,7 +98,7 @@ async fn dynamic_access_control_full_lifecycle() -> laravel::Result<()> {
 
         create!(Member {
             organization_id: org.id,
-            user_id: owner.id.to_string(),
+            user_id: owner.organization_user_id(),
             role: "owner",
         })
         .await?;
@@ -148,7 +148,7 @@ async fn dynamic_access_control_full_lifecycle() -> laravel::Result<()> {
         // Assign dynamic role to Alice and a pending invitation.
         let alice_member = create!(Member {
             organization_id: org.id,
-            user_id: alice.id.to_string(),
+            user_id: alice.organization_user_id(),
             role: "member,editor",
         })
         .await?;
@@ -159,7 +159,7 @@ async fn dynamic_access_control_full_lifecycle() -> laravel::Result<()> {
             role: "editor",
             status: InvitationStatus::Pending,
             token_hash: "tok_hash_m2",
-            inviter_id: owner.id.to_string(),
+            inviter_id: Some(owner.organization_user_id()),
             expires_at: laravel::now() + 2.days(),
         })
         .await?;
@@ -293,7 +293,7 @@ async fn dynamic_access_control_disabled_by_default(app: Application) -> laravel
     .await?;
     create!(Member {
         organization_id: org.id,
-        user_id: owner.id.to_string(),
+        user_id: owner.organization_user_id(),
         role: "owner",
     })
     .await?;
@@ -355,19 +355,19 @@ async fn policies_work_directly_and_via_validated_form_authorization() -> larave
 
             let owner_member = create!(Member {
                 organization_id: org.id,
-                user_id: owner.id.to_string(),
+                user_id: owner.organization_user_id(),
                 role: "owner",
             })
             .await?;
             create!(Member {
                 organization_id: org.id,
-                user_id: admin.id.to_string(),
+                user_id: admin.organization_user_id(),
                 role: "admin",
             })
             .await?;
             let regular_member = create!(Member {
                 organization_id: org.id,
-                user_id: member_user.id.to_string(),
+                user_id: member_user.organization_user_id(),
                 role: "member",
             })
             .await?;
@@ -453,12 +453,12 @@ async fn access_control_customizations_govern_policies_services_and_member_helpe
             .await?;
 
         let admin_member = members
-            .add_member(org.id, AddMemberInput::new(admin.id.to_string(), "admin"))
+            .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
             .await?;
         let billing_member = members
             .add_member(
                 org.id,
-                AddMemberInput::new(billing.id.to_string(), "billing"),
+                AddMemberInput::new(billing.id, "billing"),
             )
             .await?;
 
@@ -557,13 +557,13 @@ async fn custom_laravel_policy_refines_static_rbac_with_contextual_rules() -> la
         members
             .add_member(
                 active_org.id,
-                AddMemberInput::new(billing.id.to_string(), "billing"),
+                AddMemberInput::new(billing.id, "billing"),
             )
             .await?;
         members
             .add_member(
                 frozen_org.id,
-                AddMemberInput::new(billing.id.to_string(), "billing"),
+                AddMemberInput::new(billing.id, "billing"),
             )
             .await?;
 

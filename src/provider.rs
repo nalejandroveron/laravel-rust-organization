@@ -10,7 +10,7 @@ use crate::context::ActiveOrganizationManager;
 use crate::errors::register_error_handling;
 use crate::registry::{OrganizationRegistry, RegistersOrganizations};
 use crate::services::{InvitationManager, MemberManager, OrganizationManager, TeamManager};
-use crate::user::OrganizationUser;
+use crate::user::{OrganizationUser, register_user_key_schema, require_registered_user_schema};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -34,7 +34,6 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 /// #     #[serde(skip)] pub remember_token: Option<RememberToken>,
 /// # }
 /// # impl OrganizationUser for User {
-/// #     fn organization_user_id(&self) -> String { self.id.to_string() }
 /// #     fn organization_email(&self) -> &str { &self.email }
 /// # }
 /// Application::configure()
@@ -62,6 +61,7 @@ impl<U: OrganizationUser> Default for OrganizationServiceProvider<U> {
 impl<U: OrganizationUser> ServiceProvider for OrganizationServiceProvider<U> {
     fn config(&self, config: &mut Config, env: &Env) {
         config.discover(env!("CARGO_CRATE_NAME"), env);
+        register_user_key_schema::<U>(config);
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -84,6 +84,8 @@ impl<U: OrganizationUser> ServiceProvider for OrganizationServiceProvider<U> {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        require_registered_user_schema(app.config())?;
+
         let config = app.config().section::<OrganizationConfig>();
         let registry = app.resolve::<OrganizationRegistry>().await?;
         let ac = registry.access_control_ref();

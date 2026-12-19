@@ -8,7 +8,7 @@ use laravel::testing::prelude::*;
 use laravel::time::ToSpan;
 use laravel_rust_organization::{
     Invitation, InvitationStatus, Member, Organization, OrganizationConfig, OrganizationError,
-    OrganizationRole, PermissionMap, Team, TeamMember,
+    OrganizationRole, OrganizationUser, PermissionMap, Team, TeamMember,
 };
 use serde_json::json;
 
@@ -30,7 +30,7 @@ async fn migrations_run_and_all_six_models_persist(_app: Application) -> laravel
 
     let member = create!(Member {
         organization_id: org.id,
-        user_id: user.id.to_string(),
+        user_id: user.organization_user_id(),
         role: "owner,billing",
     })
     .await?;
@@ -45,7 +45,7 @@ async fn migrations_run_and_all_six_models_persist(_app: Application) -> laravel
 
     let team_member = create!(TeamMember {
         team_id: team.id,
-        user_id: user.id.to_string(),
+        user_id: user.organization_user_id(),
         created_at: laravel::now(),
     })
     .await?;
@@ -58,7 +58,7 @@ async fn migrations_run_and_all_six_models_persist(_app: Application) -> laravel
         status: InvitationStatus::Pending,
         token_hash: "deadbeef_secret_hash",
         team_id: Some(team.id),
-        inviter_id: user.id.to_string(),
+        inviter_id: Some(user.organization_user_id()),
         expires_at: laravel::now() + 2.days(),
     })
     .await?;

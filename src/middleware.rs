@@ -7,6 +7,7 @@ use crate::context::{ActiveOrganizationManager, OrganizationContext};
 use crate::errors::OrganizationError;
 use crate::models::{Member, Organization, PermissionMap, Team, TeamMember};
 use crate::registry::OrganizationRegistry;
+use crate::user::UserId;
 
 /// Middleware that resolves the active [`Organization`], [`Member`], and optional [`Team`] for
 /// authenticated requests and inserts an [`OrganizationContext`] into request extensions.
@@ -301,7 +302,7 @@ async fn resolve_active_team(
     request: &Request,
     config: &OrganizationConfig,
     organization_id: Uuid,
-    user_id: &str,
+    user_id: &UserId,
 ) -> laravel::Result<Option<Team>> {
     if let Some(raw_header) = request.header(config.active_team_header.as_str()) {
         let trimmed = raw_header.trim();
@@ -375,7 +376,7 @@ async fn find_org_by_id_or_slug(raw: &str) -> laravel::Result<Option<Organizatio
 
 async fn find_active_member(
     organization_id: Uuid,
-    user_id: &str,
+    user_id: &UserId,
 ) -> laravel::Result<Option<Member>> {
     Member::query()
         .filter(Member::organization_id.eq(organization_id))

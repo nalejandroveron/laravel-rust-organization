@@ -15,14 +15,12 @@ laravel-rust-organization = "0.4"
 
 ### 1. Implement `OrganizationUser` on your `User` model
 
+`OrganizationUser` requires `Authenticatable + Model`, so `OrganizationServiceProvider::<User>` automatically inspects your `User` table, primary key column, and key type (`u64`, `i64`, `Uuid`, `Ulid`, or `String`) to create matching foreign keys (`ON DELETE CASCADE` on `members` and `team_members`, `ON DELETE SET NULL` on `invitations.inviter_id`) and derive `organization_user_id()` automatically.
+
 ```rust
 use laravel_rust_organization::OrganizationUser;
 
 impl OrganizationUser for User {
-    fn organization_user_id(&self) -> String {
-        self.id.to_string()
-    }
-
     fn organization_email(&self) -> &str {
         &self.email
     }
@@ -122,7 +120,7 @@ use laravel_rust_organization::{AddMemberInput, MemberIdentifier, MemberManager}
 let member = members
     .add_member(
         org.id,
-        AddMemberInput::new(alice.id.to_string(), "member")
+        AddMemberInput::new(alice.id, "member")
             .roles(["admin", "billing"]),
     )
     .await?;
@@ -142,8 +140,8 @@ members
     .await?;
 members.leave(&alice, org.id).await?;
 
-// Cleanup utility when deleting a User account across all organizations and teams.
-members.remove_user_from_all(&alice.id.to_string()).await?;
+// Explicit membership cleanup utility (deleting a User also cascades automatically via FK).
+members.remove_user_from_all(alice.id).await?;
 ```
 
 ---
@@ -355,7 +353,7 @@ Enable `OrganizationConfig::teams_enabled = true` to manage sub-teams and team m
 use laravel_rust_organization::TeamManager;
 
 let team = teams.create_team(&owner, org.id, "Platform").await?;
-teams.add_team_member(&owner, team.id, alice.id.to_string()).await?;
+teams.add_team_member(&owner, team.id, alice.id).await?;
 teams.update_team(&owner, team.id, "Core Platform").await?;
 
 let fetched = teams.get_team(&alice, team.id).await?;
@@ -363,7 +361,7 @@ let org_teams = teams.paginate_teams(&alice, org.id, 25, Some(1)).await?;
 let team_members = teams.paginate_team_members(&alice, team.id, 25, Some(1)).await?;
 let my_teams = teams.list_user_teams_in_organization(&alice, org.id).await?;
 
-teams.remove_team_member(&owner, team.id, &alice.id.to_string()).await?;
+teams.remove_team_member(&owner, team.id, alice.id).await?;
 teams.remove_team(&owner, team.id).await?;
 ```
 

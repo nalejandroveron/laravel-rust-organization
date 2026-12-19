@@ -34,10 +34,6 @@ impl From<&User> for Address {
 }
 
 impl OrganizationUser for User {
-    fn organization_user_id(&self) -> String {
-        self.id.to_string()
-    }
-
     fn organization_email(&self) -> &str {
         &self.email
     }

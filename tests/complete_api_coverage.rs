@@ -48,12 +48,12 @@ async fn all_six_policies_cover_disabled_guards_roles_and_outsider_404(
         )
         .await?;
     let admin_member = members
-        .add_member(org.id, AddMemberInput::new(admin.id.to_string(), "admin"))
+        .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
         .await?;
     let regular_member = members
         .add_member(
             org.id,
-            AddMemberInput::new(member_user.id.to_string(), "member"),
+            AddMemberInput::new(member_user.id, "member"),
         )
         .await?;
 
@@ -205,7 +205,7 @@ async fn team_and_role_policies_allow_when_enabled() -> laravel::Result<()> {
         members
             .add_member(
                 org.id,
-                AddMemberInput::new(member_user.id.to_string(), "member"),
+                AddMemberInput::new(member_user.id, "member"),
             )
             .await?;
         let team = teams.create_team(&owner, org.id, "Ops").await?;
@@ -449,10 +449,10 @@ async fn session_cleanup_full_org_member_queries_remove_all_and_factories() -> l
             assert!(!orgs.check_slug("cov-org").await?);
 
             members
-                .add_member(org.id, AddMemberInput::new(admin.id.to_string(), "admin"))
+                .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
                 .await?;
             members
-                .add_member(org.id, AddMemberInput::new(member.id.to_string(), "member"))
+                .add_member(org.id, AddMemberInput::new(member.id, "member"))
                 .await?;
 
             teams.create_team(&owner, org.id, "Backend").await?;
@@ -524,7 +524,7 @@ async fn session_cleanup_full_org_member_queries_remove_all_and_factories() -> l
             let admin_member = members
                 .get(&owner, org.id, admins_only.items()[0].id)
                 .await?;
-            assert_eq!(admin_member.user_id, admin.id.to_string());
+            assert_eq!(admin_member.user_id, admin.id.into());
 
             let paged = members
                 .paginate(&owner, org.id, 1, Some(2), None, true)
@@ -538,13 +538,14 @@ async fn session_cleanup_full_org_member_queries_remove_all_and_factories() -> l
             );
 
             // MemberManager::remove_user_from_all cleans up a user's memberships across orgs.
-            let removed_count = members.remove_user_from_all(&member.id.to_string()).await?;
+            let removed_count = members.remove_user_from_all(member.id).await?;
             assert_eq!(removed_count, 1);
             assert!(members.get_member(&member, org.id).await.is_err());
 
             // Factory state coverage across Member, Invitation, and OrganizationRole.
             let admin_fac = Member::factory()
                 .admin()
+                .for_user(&member)
                 .for_(Member::organization, &org)
                 .create()
                 .await?;

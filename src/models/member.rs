@@ -6,13 +6,14 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
 use super::Organization;
+use crate::user::UserId;
 
 /// Links a user to an [`Organization`] with one or more comma-separated roles.
 #[model]
 pub struct Member {
     pub id: Uuid,
     pub organization_id: Uuid,
-    pub user_id: String,
+    pub user_id: UserId,
     /// Comma-separated role names (matching Better Auth's multi-role representation, e.g. `"admin,billing"`).
     pub role: String,
     pub created_at: Timestamp,
@@ -96,7 +97,7 @@ impl MemberFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<Member> {
         create!(Member {
             organization: Organization::factory(),
-            user_id: fake.uuid().to_string(),
+            user_id: UserId::fake_for_active_schema(fake),
             role: "member",
         })
     }

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use super::member::parse_roles;
 use super::{Organization, Team};
 use crate::mail::hash_invitation_token;
+use crate::user::UserId;
 
 /// Lifecycle state of an organization [`Invitation`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
@@ -32,7 +33,7 @@ pub struct Invitation {
     #[serde(skip)]
     pub token_hash: String,
     pub team_id: Option<Uuid>,
-    pub inviter_id: String,
+    pub inviter_id: Option<UserId>,
     pub expires_at: Timestamp,
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
@@ -67,7 +68,7 @@ impl InvitationFactory {
             role: "member",
             status: InvitationStatus::Pending,
             token_hash: hash_invitation_token(&token),
-            inviter_id: fake.uuid().to_string(),
+            inviter_id: None,
             expires_at: laravel::now() + 2.days(),
         })
     }
@@ -96,5 +97,11 @@ impl InvitationFactory {
     pub fn with_plaintext_token(self, plaintext: &str) -> Self {
         let digest = hash_invitation_token(plaintext);
         self.state(move |inv, _| inv.token_hash(digest.clone()))
+    }
+
+    /// Sets `inviter_id` from any [`OrganizationUser`](crate::OrganizationUser).
+    pub fn invited_by<U: crate::user::OrganizationUser>(self, inviter: &U) -> Self {
+        let inviter_id = inviter.organization_user_id();
+        self.state(move |inv, _| inv.inviter_id(Some(inviter_id.clone())))
     }
 }

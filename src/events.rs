@@ -1,25 +1,26 @@
 use crate::models::{Invitation, Member, Organization, OrganizationRole, Team, TeamMember};
+use crate::user::UserId;
 
 /// Dispatched after a new [`Organization`] and its creator [`Member`] are created.
 #[derive(Clone, Debug)]
 pub struct OrganizationCreated {
     pub organization: Organization,
     pub member: Member,
-    pub creator_user_id: String,
+    pub creator_user_id: UserId,
 }
 
 /// Dispatched after an [`Organization`] is updated.
 #[derive(Clone, Debug)]
 pub struct OrganizationUpdated {
     pub organization: Organization,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after an [`Organization`] is deleted.
 #[derive(Clone, Debug)]
 pub struct OrganizationDeleted {
     pub organization: Organization,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a [`Member`] is added to an organization (directly or via invitation).
@@ -27,7 +28,7 @@ pub struct OrganizationDeleted {
 pub struct MemberAdded {
     pub organization: Organization,
     pub member: Member,
-    pub actor_user_id: Option<String>,
+    pub actor_user_id: Option<UserId>,
 }
 
 /// Dispatched after a [`Member`] is removed from an organization by an admin/owner.
@@ -35,7 +36,7 @@ pub struct MemberAdded {
 pub struct MemberRemoved {
     pub organization: Organization,
     pub member: Member,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a [`Member`]'s role string is updated.
@@ -44,7 +45,7 @@ pub struct MemberRoleUpdated {
     pub organization: Organization,
     pub member: Member,
     pub previous_role: String,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a [`Member`] voluntarily leaves an organization.
@@ -58,7 +59,7 @@ pub struct MemberLeft {
 #[derive(Clone, Debug)]
 pub struct DynamicRoleCreated {
     pub role: OrganizationRole,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a dynamic [`OrganizationRole`] is updated.
@@ -66,14 +67,14 @@ pub struct DynamicRoleCreated {
 pub struct DynamicRoleUpdated {
     pub role: OrganizationRole,
     pub previous_name: String,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a dynamic [`OrganizationRole`] is deleted.
 #[derive(Clone, Debug)]
 pub struct DynamicRoleDeleted {
     pub role: OrganizationRole,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after an [`Invitation`] is created.
@@ -88,7 +89,7 @@ pub struct InvitationCreated {
     pub invitation: Invitation,
     pub token: String,
     pub url: Option<String>,
-    pub inviter_user_id: String,
+    pub inviter_user_id: UserId,
     pub inviter_email: String,
     pub inviter_name: Option<String>,
     pub expires_in_hours: u64,
@@ -108,7 +109,7 @@ pub struct InvitationAccepted {
 pub struct InvitationRejected {
     pub organization: Organization,
     pub invitation: Invitation,
-    pub user_id: String,
+    pub user_id: UserId,
 }
 
 /// Dispatched after an [`Invitation`] is canceled by an organization member.
@@ -116,7 +117,7 @@ pub struct InvitationRejected {
 pub struct InvitationCanceled {
     pub organization: Organization,
     pub invitation: Invitation,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a [`Team`] is created.
@@ -124,7 +125,7 @@ pub struct InvitationCanceled {
 pub struct TeamCreated {
     pub organization: Organization,
     pub team: Team,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a [`Team`] is updated.
@@ -132,7 +133,7 @@ pub struct TeamCreated {
 pub struct TeamUpdated {
     pub organization: Organization,
     pub team: Team,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a [`Team`] is deleted.
@@ -140,7 +141,7 @@ pub struct TeamUpdated {
 pub struct TeamDeleted {
     pub organization: Organization,
     pub team: Team,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }
 
 /// Dispatched after a [`TeamMember`] is added to a [`Team`].
@@ -149,7 +150,7 @@ pub struct TeamMemberAdded {
     pub organization: Organization,
     pub team: Team,
     pub team_member: TeamMember,
-    pub actor_user_id: Option<String>,
+    pub actor_user_id: Option<UserId>,
 }
 
 /// Dispatched after a [`TeamMember`] is removed from a [`Team`].
@@ -158,5 +159,5 @@ pub struct TeamMemberRemoved {
     pub organization: Organization,
     pub team: Team,
     pub team_member: TeamMember,
-    pub actor_user_id: String,
+    pub actor_user_id: UserId,
 }

@@ -13,7 +13,7 @@ use crate::registry::OrganizationRegistry;
 use crate::services::organizations::{
     OrganizationIdentifier, find_organization, require_member_action,
 };
-use crate::user::OrganizationUser;
+use crate::user::{OrganizationUser, UserId};
 
 /// Service managing sub-teams and team memberships within organizations.
 #[derive(Clone, Default)]
@@ -287,7 +287,7 @@ impl TeamManager {
         &self,
         actor: &U,
         team_id: Uuid,
-        user_id: impl Into<String>,
+        user_id: impl Into<UserId>,
     ) -> laravel::Result<TeamMember> {
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
@@ -299,6 +299,7 @@ impl TeamManager {
         require_member_action(&actor_id, org.id, OrganizationAction::TeamUpdate).await?;
 
         let target_user_id = user_id.into();
+        target_user_id.validate_for_active_schema()?;
 
         // Target user must already belong to the parent organization.
         let target_is_org_member = Member::query()
@@ -360,8 +361,10 @@ impl TeamManager {
         &self,
         actor: &U,
         team_id: Uuid,
-        user_id: &str,
+        user_id: impl Into<UserId>,
     ) -> laravel::Result<TeamMember> {
+        let user_id = user_id.into();
+        user_id.validate_for_active_schema()?;
         let config = laravel::config();
         ensure_teams_enabled(config.section::<OrganizationConfig>())?;
 
@@ -372,7 +375,7 @@ impl TeamManager {
 
         let tm = TeamMember::query()
             .filter(TeamMember::team_id.eq(team.id))
-            .filter(TeamMember::user_id.eq(user_id))
+            .filter(TeamMember::user_id.eq(&user_id))
             .first()
             .await?
             .ok_or(OrganizationError::TeamMemberNotFound)?;

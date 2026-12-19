@@ -67,12 +67,19 @@ async fn factories_relationships_eager_loading_and_sql_pagination(
         .await?;
     assert!(owner_member.is_owner());
 
-    // Create 4 more members via factory for pagination testing (total = 5).
-    Member::factory()
-        .count(4)
-        .for_(Member::organization, &org)
-        .create()
+    // Create 4 more real users & members via factory for pagination testing (total = 5).
+    for i in 1..=4 {
+        let extra = common::create_verified_user(
+            &format!("Member {i}"),
+            &format!("fac-member-{i}@example.com"),
+        )
         .await?;
+        Member::factory()
+            .for_user(&extra)
+            .for_(Member::organization, &org)
+            .create()
+            .await?;
+    }
 
     let teams = Team::factory()
         .count(2)

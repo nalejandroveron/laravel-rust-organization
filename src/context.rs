@@ -13,7 +13,7 @@ use crate::errors::OrganizationError;
 use crate::models::{Member, Organization, PermissionMap, Team, TeamMember};
 use crate::registry::OrganizationRegistry;
 use crate::services::organizations::{OrganizationIdentifier, find_organization};
-use crate::user::OrganizationUser;
+use crate::user::{OrganizationUser, UserId};
 
 /// Resolved active tenant state for the current HTTP request.
 ///
@@ -245,7 +245,7 @@ impl ActiveOrganizationManager {
 
     pub(crate) async fn set_active_organization_for_user_id(
         &self,
-        user_id: &str,
+        user_id: &UserId,
         session: &Session,
         target: Option<OrganizationIdentifier>,
     ) -> laravel::Result<Option<Organization>> {
@@ -293,7 +293,7 @@ impl ActiveOrganizationManager {
 
     pub(crate) async fn get_active_organization_for_user_id(
         &self,
-        user_id: &str,
+        user_id: &UserId,
         session: &Session,
     ) -> laravel::Result<Option<Organization>> {
         let config = laravel::config();
@@ -440,7 +440,7 @@ impl ActiveOrganizationManager {
 
     pub(crate) async fn auto_select_initial_organization_for_user_id(
         &self,
-        user_id: &str,
+        user_id: &UserId,
         session: &Session,
     ) -> laravel::Result<Option<Organization>> {
         let config = laravel::config();
@@ -456,7 +456,7 @@ impl ActiveOrganizationManager {
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
 
         let candidate_id = match &registry.resolvers().initial_active_organization {
-            Some(resolver) => resolver(user_id.to_owned()).await?,
+            Some(resolver) => resolver(user_id.clone()).await?,
             None => Member::query()
                 .filter(Member::user_id.eq(user_id))
                 .order_by(Member::created_at.asc())

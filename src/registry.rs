@@ -8,7 +8,7 @@ use laravel::str::Uuid;
 
 use crate::access::AccessControl;
 use crate::models::{Invitation, Organization, PermissionMap, Team};
-use crate::user::OrganizationUser;
+use crate::user::{OrganizationUser, UserId};
 
 /// Internal boxed `Send` future used for type-erased resolvers.
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -21,15 +21,15 @@ pub(crate) type InvitationUrlBuilder =
 /// Registered once by [`OrganizationServiceProvider`](crate::OrganizationServiceProvider) so route
 /// middleware never needs a `<User>` type parameter.
 pub(crate) type RequestUserIdResolver = Arc<
-    dyn for<'a> Fn(&'a Request) -> BoxFuture<'a, laravel::Result<Option<String>>> + Send + Sync,
+    dyn for<'a> Fn(&'a Request) -> BoxFuture<'a, laravel::Result<Option<UserId>>> + Send + Sync,
 >;
 
 pub(crate) type OrgLimitFn =
-    Arc<dyn Fn(String) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
+    Arc<dyn Fn(UserId) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
 pub(crate) type MembershipLimitFn =
     Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
 pub(crate) type InvitationLimitFn = Arc<
-    dyn Fn(String, Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync,
+    dyn Fn(UserId, Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync,
 >;
 pub(crate) type TeamLimitFn =
     Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
@@ -39,7 +39,7 @@ pub(crate) type TeamMemberLimitFn = Arc<
 pub(crate) type RoleLimitFn =
     Arc<dyn Fn(Organization) -> BoxFuture<'static, laravel::Result<Option<u64>>> + Send + Sync>;
 pub(crate) type InitialActiveOrgFn =
-    Arc<dyn Fn(String) -> BoxFuture<'static, laravel::Result<Option<Uuid>>> + Send + Sync>;
+    Arc<dyn Fn(UserId) -> BoxFuture<'static, laravel::Result<Option<Uuid>>> + Send + Sync>;
 
 /// Collection of dynamic limit and initial-organization resolvers registered on [`OrganizationRegistry`].
 #[derive(Clone, Default)]
@@ -173,7 +173,7 @@ impl OrganizationRegistry {
     pub(crate) async fn resolve_request_user_id(
         &self,
         request: &Request,
-    ) -> laravel::Result<Option<String>> {
+    ) -> laravel::Result<Option<UserId>> {
         let resolver = self.user_id_resolver.as_ref().ok_or_else(|| {
             laravel::abort_with(
                 500,
@@ -213,7 +213,7 @@ impl OrganizationRegistry {
     /// Dynamic per-user organization creation limit (`None` = unlimited).
     pub fn organization_limit<F, Fut>(&mut self, callback: F) -> &mut Self
     where
-        F: Fn(String) -> Fut + Send + Sync + 'static,
+        F: Fn(UserId) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<u64>>> + Send + 'static,
     {
         self.resolvers.organization_limit = Some(Arc::new(move |uid| Box::pin(callback(uid))));
@@ -233,7 +233,7 @@ impl OrganizationRegistry {
     /// Dynamic per-inviter pending invitation limit (`None` = unlimited).
     pub fn invitation_limit<F, Fut>(&mut self, callback: F) -> &mut Self
     where
-        F: Fn(String, Organization) -> Fut + Send + Sync + 'static,
+        F: Fn(UserId, Organization) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<u64>>> + Send + 'static,
     {
         self.resolvers.invitation_limit =
@@ -277,7 +277,7 @@ impl OrganizationRegistry {
     /// `OrganizationConfig::auto_set_active_org_on_login` is `true`).
     pub fn initial_active_organization<F, Fut>(&mut self, callback: F) -> &mut Self
     where
-        F: Fn(String) -> Fut + Send + Sync + 'static,
+        F: Fn(UserId) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = laravel::Result<Option<Uuid>>> + Send + 'static,
     {
         self.resolvers.initial_active_organization =

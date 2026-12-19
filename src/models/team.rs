@@ -4,6 +4,7 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
 use super::Organization;
+use crate::user::UserId;
 
 /// A sub-group within an [`Organization`].
 #[model]
@@ -43,7 +44,7 @@ impl TeamFactory {
 pub struct TeamMember {
     pub id: Uuid,
     pub team_id: Uuid,
-    pub user_id: String,
+    pub user_id: UserId,
     pub created_at: Timestamp,
 
     #[belongs_to]
@@ -57,7 +58,7 @@ impl TeamMemberFactory {
     fn definition(fake: &mut Faker) -> impl IntoCreate<TeamMember> {
         create!(TeamMember {
             team: Team::factory(),
-            user_id: fake.uuid().to_string(),
+            user_id: UserId::fake_for_active_schema(fake),
             created_at: laravel::now(),
         })
     }

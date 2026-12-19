@@ -14,18 +14,18 @@ use crate::registry::OrganizationRegistry;
 use crate::services::organizations::{
     OrganizationIdentifier, find_organization, require_member_action,
 };
-use crate::user::OrganizationUser;
+use crate::user::{OrganizationUser, UserId};
 
 /// Input payload for [`MemberManager::add_member`].
 #[derive(Clone, Debug)]
 pub struct AddMemberInput {
-    pub user_id: String,
+    pub user_id: UserId,
     pub roles: Vec<String>,
     pub team_id: Option<Uuid>,
 }
 
 impl AddMemberInput {
-    pub fn new(user_id: impl Into<String>, role: impl Into<String>) -> Self {
+    pub fn new(user_id: impl Into<UserId>, role: impl Into<String>) -> Self {
         Self {
             user_id: user_id.into(),
             roles: vec![role.into()],
@@ -52,12 +52,18 @@ impl AddMemberInput {
 #[derive(Clone, Debug)]
 pub enum MemberIdentifier {
     MemberId(Uuid),
-    UserId(String),
+    UserId(UserId),
 }
 
 impl From<Uuid> for MemberIdentifier {
     fn from(id: Uuid) -> Self {
         Self::MemberId(id)
+    }
+}
+
+impl From<UserId> for MemberIdentifier {
+    fn from(id: UserId) -> Self {
+        Self::UserId(id)
     }
 }
 
@@ -166,6 +172,7 @@ impl MemberManager {
         organization_id: Uuid,
         input: AddMemberInput,
     ) -> laravel::Result<Member> {
+        input.user_id.validate_for_active_schema()?;
         let org = find_organization(OrganizationIdentifier::Id(organization_id)).await?;
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
@@ -361,6 +368,7 @@ impl MemberManager {
                     .await?
             }
             MemberIdentifier::UserId(uid) => {
+                uid.validate_for_active_schema()?;
                 Member::query()
                     .filter(Member::user_id.eq(uid))
                     .filter(Member::organization_id.eq(organization_id))
@@ -423,17 +431,19 @@ impl MemberManager {
         .await
     }
 
-    /// Removes all organization and team memberships for `user_id` (utility for host apps to call
-    /// when deleting a `User` account, since `user_id` is stored as a portable `String`).
-    pub async fn remove_user_from_all(&self, user_id: &str) -> laravel::Result<u64> {
+    /// Removes all organization and team memberships for `user_id` explicitly (deleting the user
+    /// row also cascades automatically when the foreign key to `users` is active).
+    pub async fn remove_user_from_all(&self, user_id: impl Into<UserId>) -> laravel::Result<u64> {
+        let user_id = user_id.into();
+        user_id.validate_for_active_schema()?;
         db::transaction(async |_| -> laravel::Result<u64> {
             db::table("team_members")
-                .filter(db::col("user_id").eq(user_id))
+                .filter(db::col("user_id").eq(&user_id))
                 .delete()
                 .await?;
 
             db::table("members")
-                .filter(db::col("user_id").eq(user_id))
+                .filter(db::col("user_id").eq(&user_id))
                 .delete()
                 .await
         })
@@ -451,7 +461,7 @@ pub(crate) async fn count_owners(organization_id: Uuid) -> laravel::Result<u64> 
 
 pub(crate) async fn remove_user_from_org_teams(
     organization_id: Uuid,
-    user_id: &str,
+    user_id: &UserId,
 ) -> laravel::Result<()> {
     let org_teams = db::table("teams")
         .select(["id"])
@@ -475,7 +485,7 @@ mod tests {
         let add_member = AddMemberInput::new("user-1", "member")
             .roles(["admin", "billing"])
             .team_id(team_id);
-        assert_eq!(add_member.user_id, "user-1");
+        assert_eq!(add_member.user_id, UserId::from("user-1"));
         assert_eq!(add_member.roles, vec!["admin", "billing"]);
         assert_eq!(add_member.team_id, Some(team_id));
     }

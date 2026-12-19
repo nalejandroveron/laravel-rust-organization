@@ -78,7 +78,7 @@ async fn teams_full_lifecycle_limits_and_team_invitations() -> laravel::Result<(
 
         // Cannot add non-org member to a team.
         let err = teams
-            .add_team_member(&owner, eng.id, outsider.id.to_string())
+            .add_team_member(&owner, eng.id, outsider.id)
             .await
             .unwrap_err();
         assert!(matches!(
@@ -88,7 +88,7 @@ async fn teams_full_lifecycle_limits_and_team_invitations() -> laravel::Result<(
 
         // Add owner to eng team.
         teams
-            .add_team_member(&owner, eng.id, owner.id.to_string())
+            .add_team_member(&owner, eng.id, owner.id)
             .await?;
 
         // Invite Alice targeting `eng` team; accepting adds her to both org and `eng` team!
@@ -113,11 +113,11 @@ async fn teams_full_lifecycle_limits_and_team_invitations() -> laravel::Result<(
         // Now `eng` has 2 members (owner + alice) == maximum_members_per_team.
         // Adding Bob to `eng` fails with TeamMemberLimitReached!
         members
-            .add_member(org.id, AddMemberInput::new(bob.id.to_string(), "member"))
+            .add_member(org.id, AddMemberInput::new(bob.id, "member"))
             .await?;
 
         let err = teams
-            .add_team_member(&owner, eng.id, bob.id.to_string())
+            .add_team_member(&owner, eng.id, bob.id)
             .await
             .unwrap_err();
         assert!(matches!(

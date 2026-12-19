@@ -9,7 +9,7 @@ use crate::events::{OrganizationCreated, OrganizationDeleted, OrganizationUpdate
 use crate::models::{Member, Organization};
 use crate::policies::{OrganizationAction, authorize_member_action};
 use crate::registry::OrganizationRegistry;
-use crate::user::OrganizationUser;
+use crate::user::{OrganizationUser, UserId};
 
 /// Input payload for [`OrganizationManager::create`] and [`OrganizationManager::create_for_user_id`].
 #[derive(Clone, Debug)]
@@ -145,10 +145,11 @@ impl OrganizationManager {
     /// `userId` parameter).
     pub async fn create_for_user_id(
         &self,
-        user_id: impl Into<String>,
+        user_id: impl Into<UserId>,
         input: CreateOrganizationInput,
     ) -> laravel::Result<(Organization, Member)> {
         let user_id = user_id.into();
+        user_id.validate_for_active_schema()?;
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
         let registry = laravel::container::resolve::<OrganizationRegistry>().await?;
@@ -241,13 +242,18 @@ impl OrganizationManager {
         &self,
         user: &U,
     ) -> laravel::Result<Vec<Organization>> {
-        self.list_for_user_id(&user.organization_user_id()).await
+        self.list_for_user_id(user.organization_user_id()).await
     }
 
     /// Lists all organizations that `user_id` belongs to.
-    pub async fn list_for_user_id(&self, user_id: &str) -> laravel::Result<Vec<Organization>> {
+    pub async fn list_for_user_id(
+        &self,
+        user_id: impl Into<UserId>,
+    ) -> laravel::Result<Vec<Organization>> {
+        let user_id = user_id.into();
+        user_id.validate_for_active_schema()?;
         let memberships = Member::query()
-            .filter(Member::user_id.eq(user_id))
+            .filter(Member::user_id.eq(&user_id))
             .order_by(Member::created_at.asc())
             .get()
             .await?;
@@ -369,7 +375,7 @@ pub(crate) async fn find_organization(
 }
 
 pub(crate) async fn require_member_action(
-    user_id: &str,
+    user_id: &UserId,
     organization_id: Uuid,
     action: OrganizationAction,
 ) -> laravel::Result<Member> {

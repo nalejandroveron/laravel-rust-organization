@@ -49,4 +49,4 @@ pub use services::{
     InvitationLookup, InvitationManager, MemberIdentifier, MemberManager, OrganizationIdentifier,
     OrganizationManager, TeamManager, UpdateOrganizationInput, validate_and_normalize_slug,
 };
-pub use user::{OrganizationUser, normalize_email};
+pub use user::{OrganizationUser, UserId, UserKeyKind, UserKeySchema, normalize_email};

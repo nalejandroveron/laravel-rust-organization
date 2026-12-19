@@ -79,7 +79,7 @@ async fn invite_mail_token_and_unregistered_signup_accept_flow() -> laravel::Res
             .await?;
         assert_eq!(accepted_inv.status, InvitationStatus::Accepted);
         assert_eq!(member.role, "admin");
-        assert_eq!(member.user_id, newcomer.id.to_string());
+        assert_eq!(member.user_id, newcomer.id.into());
 
         // Accepting the same invitation twice fails with InvitationNotPending.
         let err = invitations
@@ -161,7 +161,7 @@ async fn strict_email_verification_blocks_unverified_accept_reject_and_get() -> 
 
         let (inv, member) = invitations.accept(&bob, created.invitation.id).await?;
         assert_eq!(inv.status, InvitationStatus::Accepted);
-        assert_eq!(member.user_id, bob.id.to_string());
+        assert_eq!(member.user_id, bob.id.into());
 
         Ok(())
     })
@@ -187,7 +187,7 @@ async fn invitation_reinvite_cancel_reject_expiry_and_visibility(
         .create(&owner, CreateOrganizationInput::new("Vis Org", "vis-org"))
         .await?;
     members
-        .add_member(org.id, AddMemberInput::new(admin.id.to_string(), "admin"))
+        .add_member(org.id, AddMemberInput::new(admin.id, "admin"))
         .await?;
 
     // Admin cannot invite someone as owner.
