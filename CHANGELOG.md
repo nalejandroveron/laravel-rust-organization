@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0](https://github.com/nalejandroveron/laravel-rust-organization/compare/v0.3.0...v0.4.0) - 2026-12-19
+
+### Fixed
+
+- [**breaking**] guard in-use role deletion, exclude expired invites from limits, and eliminate N+1 queries
+
+### Other
+
+- [**breaking**] replace get_full and unbounded lists with per-resource get and paginate APIs
+
 ## [0.3.0](https://github.com/nalejandroveron/laravel-rust-organization/compare/v0.2.0...v0.3.0) - 2026-12-18
 
 ### Other
