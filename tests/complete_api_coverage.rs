@@ -481,31 +481,50 @@ async fn session_cleanup_full_org_member_queries_remove_all_and_factories() -> l
                 )
                 .await?;
 
-            // get_full visibility rules:
-            // - Owner sees both invitations + teams + dynamic roles.
-            let full_owner = orgs
-                .get_full(&owner, OrganizationIdentifier::Slug("cov-org".into()))
+            // Per-resource get-by-ID and SQL pagination checks:
+            let fetched_org = orgs
+                .get(&owner, OrganizationIdentifier::Slug("cov-org".into()))
                 .await?;
-            assert_eq!(full_owner.members.len(), 3);
-            assert_eq!(full_owner.invitations.len(), 2);
-            assert_eq!(full_owner.teams.len(), 1);
-            assert_eq!(full_owner.roles.len(), 1);
+            assert_eq!(fetched_org.id, org.id);
 
-            // - Admin sees member invitation, NOT owner invitation.
-            let full_admin = orgs.get_full(&admin, org.id).await?;
-            assert_eq!(full_admin.invitations.len(), 1);
-            assert_eq!(full_admin.invitations[0].email, "future-member@example.com");
+            let owner_invs = invitations
+                .paginate_for_organization(&owner, org.id, 10, Some(1))
+                .await?;
+            assert_eq!(owner_invs.total(), 2);
 
-            // - Regular member sees NO invitations.
-            let full_member = orgs.get_full(&member, org.id).await?;
-            assert!(full_member.invitations.is_empty());
+            // Admin sees member invitation, NOT owner invitation.
+            let admin_invs = invitations
+                .paginate_for_organization(&admin, org.id, 10, Some(1))
+                .await?;
+            assert_eq!(admin_invs.total(), 1);
+            assert_eq!(admin_invs.items()[0].email, "future-member@example.com");
 
-            // MemberManager::paginate with role_filter, sort_desc, and SQL pagination, plus get_member_role.
+            // Regular member cannot list invitations.
+            assert!(
+                invitations
+                    .paginate_for_organization(&member, org.id, 10, Some(1))
+                    .await
+                    .is_err()
+            );
+
+            // Teams & dynamic roles pagination + get by ID.
+            let paged_teams = teams.paginate_teams(&owner, org.id, 10, Some(1)).await?;
+            assert_eq!(paged_teams.total(), 1);
+            let fetched_team = teams.get_team(&owner, paged_teams.items()[0].id).await?;
+            assert_eq!(fetched_team.name, "Backend");
+
+            let paged_roles = roles.paginate_roles(&owner, org.id, 10, Some(1)).await?;
+            assert_eq!(paged_roles.total(), 1);
+
+            // MemberManager::get by member_id + paginate with role_filter, sort_desc, and get_member_role.
             let admins_only = members
                 .paginate(&owner, org.id, 10, Some(1), Some("admin"), false)
                 .await?;
             assert_eq!(admins_only.total(), 1);
-            assert_eq!(admins_only.items()[0].user_id, admin.id.to_string());
+            let admin_member = members
+                .get(&owner, org.id, admins_only.items()[0].id)
+                .await?;
+            assert_eq!(admin_member.user_id, admin.id.to_string());
 
             let paged = members
                 .paginate(&owner, org.id, 1, Some(2), None, true)

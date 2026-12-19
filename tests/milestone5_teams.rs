@@ -125,9 +125,21 @@ async fn teams_full_lifecycle_limits_and_team_invitations() -> laravel::Result<(
             Some(OrganizationError::TeamMemberLimitReached)
         ));
 
+        // Get team by ID and paginate teams.
+        let fetched_eng = teams.get_team(&owner, eng.id).await?;
+        assert_eq!(fetched_eng.id, eng.id);
+        let org_teams = teams.paginate_teams(&owner, org.id, 10, Some(1)).await?;
+        assert_eq!(org_teams.total(), 2);
+
         // Removing Alice from the organization cascades removal from `eng` team!
         members.leave(&alice, org.id).await?;
-        assert_eq!(teams.list_team_members(&owner, eng.id).await?.len(), 1);
+        assert_eq!(
+            teams
+                .paginate_team_members(&owner, eng.id, 10, Some(1))
+                .await?
+                .total(),
+            1
+        );
 
         // Removing `design` succeeds (1 team left), then removing `eng` is blocked by
         // `allow_removing_all_teams = false`!

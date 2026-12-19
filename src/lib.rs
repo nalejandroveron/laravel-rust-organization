@@ -46,8 +46,7 @@ pub use provider::OrganizationServiceProvider;
 pub use registry::{OrganizationRegistry, RegistersOrganizations};
 pub use services::{
     AddMemberInput, CreateInvitationInput, CreateOrganizationInput, CreatedInvitation,
-    FullOrganization, InvitationLookup, InvitationManager, MemberIdentifier, MemberManager,
-    OrganizationIdentifier, OrganizationManager, TeamManager, UpdateOrganizationInput,
-    validate_and_normalize_slug,
+    InvitationLookup, InvitationManager, MemberIdentifier, MemberManager, OrganizationIdentifier,
+    OrganizationManager, TeamManager, UpdateOrganizationInput, validate_and_normalize_slug,
 };
 pub use user::{OrganizationUser, normalize_email};

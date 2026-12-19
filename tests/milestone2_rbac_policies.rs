@@ -233,9 +233,9 @@ async fn dynamic_access_control_full_lifecycle() -> laravel::Result<()> {
                 .await?
         );
 
-        // List & get roles.
-        let all_roles = roles.list_roles(&owner, org.id).await?;
-        assert_eq!(all_roles.len(), 2);
+        // Paginate & get roles.
+        let all_roles = roles.paginate_roles(&owner, org.id, 10, Some(1)).await?;
+        assert_eq!(all_roles.total(), 2);
         let fetched = roles.get_role(&owner, org.id, "content_editor").await?;
         assert_eq!(fetched.id, editor.id);
 

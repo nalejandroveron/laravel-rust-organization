@@ -8,7 +8,7 @@ pub use invitations::{
 };
 pub use members::{AddMemberInput, MemberIdentifier, MemberManager};
 pub use organizations::{
-    CreateOrganizationInput, FullOrganization, OrganizationIdentifier, OrganizationManager,
-    UpdateOrganizationInput, validate_and_normalize_slug,
+    CreateOrganizationInput, OrganizationIdentifier, OrganizationManager, UpdateOrganizationInput,
+    validate_and_normalize_slug,
 };
 pub use teams::TeamManager;

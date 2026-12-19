@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use laravel::db;
 use laravel::event;
 use laravel::model::{create, update};
+use laravel::pagination::Paginator;
 use laravel::str::Uuid;
 
 use crate::config::OrganizationConfig;
@@ -503,23 +504,30 @@ impl RoleManager {
         .await
     }
 
-    /// Lists all dynamic roles for `organization_id`.
-    pub async fn list_roles<U: OrganizationUser>(
+    /// Paginates dynamic roles for `organization_id` using Laravel's native SQL
+    /// [`Paginator<OrganizationRole>`].
+    pub async fn paginate_roles<U: OrganizationUser>(
         &self,
         actor: &U,
         organization_id: Uuid,
-    ) -> laravel::Result<Vec<OrganizationRole>> {
+        per_page: u64,
+        page: Option<u64>,
+    ) -> laravel::Result<Paginator<OrganizationRole>> {
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
         ensure_dynamic_ac_enabled(org_config)?;
 
         require_actor_action(actor, organization_id, OrganizationAction::RoleRead).await?;
 
-        OrganizationRole::query()
+        let pending = OrganizationRole::query()
             .filter(OrganizationRole::organization_id.eq(organization_id))
             .order_by(OrganizationRole::role.asc())
-            .get()
-            .await
+            .paginate(per_page);
+
+        match page {
+            Some(p) => pending.page(p).await,
+            None => pending.await,
+        }
     }
 
     /// Retrieves a single dynamic role by ID or name inside `organization_id`.

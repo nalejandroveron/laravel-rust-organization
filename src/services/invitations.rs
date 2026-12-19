@@ -3,6 +3,7 @@ use laravel::db;
 use laravel::event;
 use laravel::mail::{self, Address};
 use laravel::model::{create, update};
+use laravel::pagination::Paginator;
 use laravel::str::Uuid;
 use laravel::time::ToSpan;
 
@@ -558,15 +559,18 @@ impl InvitationManager {
         Err(OrganizationError::InvitationNotFound.into())
     }
 
-    /// Lists invitations for `organization_id`.
+    /// Paginates invitations for `organization_id` using Laravel's native SQL
+    /// [`Paginator<Invitation>`].
     ///
-    /// Matches Better Auth: requires `invitation:create` permission, and hides invitations that
-    /// grant `creator_role` unless the caller holds `creator_role`.
-    pub async fn list_for_organization<U: OrganizationUser>(
+    /// Requires `invitation:create` permission and hides invitations that grant `creator_role`
+    /// unless the caller holds `creator_role`.
+    pub async fn paginate_for_organization<U: OrganizationUser>(
         &self,
         actor: &U,
         organization_id: Uuid,
-    ) -> laravel::Result<Vec<Invitation>> {
+        per_page: u64,
+        page: Option<u64>,
+    ) -> laravel::Result<Paginator<Invitation>> {
         let actor_id = actor.organization_user_id();
         let member = require_member_action(
             &actor_id,
@@ -578,17 +582,25 @@ impl InvitationManager {
         let config = laravel::config();
         let org_config = config.section::<OrganizationConfig>();
 
-        let mut list = Invitation::query()
-            .filter(Invitation::organization_id.eq(organization_id))
-            .order_by(Invitation::created_at.desc())
-            .get()
-            .await?;
+        let mut query = Invitation::query().filter(Invitation::organization_id.eq(organization_id));
 
         if !member.has_role(&org_config.creator_role) {
-            list.retain(|inv| !inv.roles().iter().any(|r| *r == org_config.creator_role));
+            let creator = org_config.creator_role.as_str();
+            let grants_creator = Invitation::role.eq(creator)
+                | Invitation::role.starts_with(format!("{creator},"))
+                | Invitation::role.ends_with(format!(",{creator}"))
+                | Invitation::role.contains(format!(",{creator},"));
+            query = query.filter(!grants_creator);
         }
 
-        Ok(list)
+        let pending = query
+            .order_by(Invitation::created_at.desc())
+            .paginate(per_page);
+
+        match page {
+            Some(p) => pending.page(p).await,
+            None => pending.await,
+        }
     }
 
     /// Lists all active (pending, non-expired) invitations addressed to `user`'s email.

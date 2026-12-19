@@ -1,6 +1,7 @@
 use laravel::db;
 use laravel::event;
 use laravel::model::{create, update};
+use laravel::pagination::Paginator;
 use laravel::str::Uuid;
 
 use crate::config::OrganizationConfig;
@@ -76,12 +77,38 @@ impl TeamManager {
         .await
     }
 
-    /// Lists all teams inside `organization_id` (requires org membership).
-    pub async fn list_teams<U: OrganizationUser>(
+    /// Retrieves a single [`Team`] by `team_id` (requires membership in its organization;
+    /// returns [`OrganizationError::TeamNotFound`] for outsiders to avoid cross-tenant leakage).
+    pub async fn get_team<U: OrganizationUser>(
+        &self,
+        actor: &U,
+        team_id: Uuid,
+    ) -> laravel::Result<Team> {
+        let config = laravel::config();
+        ensure_teams_enabled(config.section::<OrganizationConfig>())?;
+
+        let team = find_team(team_id).await?;
+        let is_member = Member::query()
+            .filter(Member::organization_id.eq(team.organization_id))
+            .filter(Member::user_id.eq(actor.organization_user_id()))
+            .exists()
+            .await?;
+        if !is_member {
+            return Err(OrganizationError::TeamNotFound.into());
+        }
+
+        Ok(team)
+    }
+
+    /// Paginates teams inside `organization_id` using Laravel's native SQL [`Paginator<Team>`]
+    /// (requires org membership).
+    pub async fn paginate_teams<U: OrganizationUser>(
         &self,
         actor: &U,
         organization_id: Uuid,
-    ) -> laravel::Result<Vec<Team>> {
+        per_page: u64,
+        page: Option<u64>,
+    ) -> laravel::Result<Paginator<Team>> {
         let config = laravel::config();
         ensure_teams_enabled(config.section::<OrganizationConfig>())?;
 
@@ -94,11 +121,15 @@ impl TeamManager {
             return Err(OrganizationError::NotAMember.into());
         }
 
-        Team::query()
+        let pending = Team::query()
             .filter(Team::organization_id.eq(organization_id))
             .order_by(Team::created_at.asc())
-            .get()
-            .await
+            .paginate(per_page);
+
+        match page {
+            Some(p) => pending.page(p).await,
+            None => pending.await,
+        }
     }
 
     /// Updates a team's name. Requires `team:update`.
@@ -210,12 +241,15 @@ impl TeamManager {
             .collect())
     }
 
-    /// Lists members of `team_id` (requires membership in the parent organization).
-    pub async fn list_team_members<U: OrganizationUser>(
+    /// Paginates members of `team_id` using Laravel's native SQL [`Paginator<TeamMember>`]
+    /// (requires membership in the parent organization).
+    pub async fn paginate_team_members<U: OrganizationUser>(
         &self,
         actor: &U,
         team_id: Uuid,
-    ) -> laravel::Result<Vec<TeamMember>> {
+        per_page: u64,
+        page: Option<u64>,
+    ) -> laravel::Result<Paginator<TeamMember>> {
         let config = laravel::config();
         ensure_teams_enabled(config.section::<OrganizationConfig>())?;
 
@@ -229,11 +263,15 @@ impl TeamManager {
             return Err(OrganizationError::NotAMember.into());
         }
 
-        TeamMember::query()
+        let pending = TeamMember::query()
             .filter(TeamMember::team_id.eq(team.id))
             .order_by(TeamMember::created_at.asc())
-            .get()
-            .await
+            .paginate(per_page);
+
+        match page {
+            Some(p) => pending.page(p).await,
+            None => pending.await,
+        }
     }
 
     /// Adds an existing organization member (`user_id`) to `team_id`. Requires `team:update`.

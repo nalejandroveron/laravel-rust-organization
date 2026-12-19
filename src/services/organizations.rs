@@ -2,12 +2,11 @@ use laravel::db;
 use laravel::event;
 use laravel::model::{create, update};
 use laravel::str::Uuid;
-use serde::Serialize;
 
 use crate::config::OrganizationConfig;
 use crate::errors::OrganizationError;
 use crate::events::{OrganizationCreated, OrganizationDeleted, OrganizationUpdated};
-use crate::models::{Invitation, Member, Organization, OrganizationRole, Team};
+use crate::models::{Member, Organization};
 use crate::policies::{OrganizationAction, authorize_member_action};
 use crate::registry::OrganizationRegistry;
 use crate::user::OrganizationUser;
@@ -110,20 +109,6 @@ impl From<String> for OrganizationIdentifier {
     fn from(slug: String) -> Self {
         Self::Slug(slug)
     }
-}
-
-/// Full hydrated view of an organization (mirroring Better Auth's `getFullOrganization`).
-#[derive(Clone, Debug, Serialize)]
-pub struct FullOrganization {
-    pub organization: Organization,
-    pub members: Vec<Member>,
-    /// Included only when the requesting member has `invitation:create` permission (matching
-    /// Better Auth's security rules), otherwise empty.
-    pub invitations: Vec<Invitation>,
-    /// Populated when `OrganizationConfig::teams_enabled` is `true`.
-    pub teams: Vec<Team>,
-    /// Populated when `OrganizationConfig::dynamic_access_control_enabled` is `true`.
-    pub roles: Vec<OrganizationRole>,
 }
 
 /// Service managing [`Organization`] lifecycle, slug validation, limits, and events.
@@ -249,82 +234,6 @@ impl OrganizationManager {
         }
 
         Ok(org)
-    }
-
-    /// Retrieves the full hydrated organization view (members, permitted invitations, teams,
-    /// dynamic roles) for a member `user`.
-    pub async fn get_full<U: OrganizationUser>(
-        &self,
-        user: &U,
-        identifier: impl Into<OrganizationIdentifier>,
-    ) -> laravel::Result<FullOrganization> {
-        let org = find_organization(identifier.into()).await?;
-        let Some(member) = Member::query()
-            .filter(Member::organization_id.eq(org.id))
-            .filter(Member::user_id.eq(user.organization_user_id()))
-            .first()
-            .await?
-        else {
-            return Err(OrganizationError::OrganizationNotFound.into());
-        };
-
-        let config = laravel::config();
-        let org_config = config.section::<OrganizationConfig>();
-
-        let members = Member::query()
-            .filter(Member::organization_id.eq(org.id))
-            .order_by(Member::created_at.asc())
-            .get()
-            .await?;
-
-        let can_view_invitations =
-            authorize_member_action(&member, OrganizationAction::InvitationCreate)
-                .await?
-                .allowed();
-
-        let invitations = if can_view_invitations {
-            let mut list = Invitation::query()
-                .filter(Invitation::organization_id.eq(org.id))
-                .order_by(Invitation::created_at.desc())
-                .get()
-                .await?;
-
-            // Match Better Auth: invitations granting creator_role are visible only to holders of creator_role.
-            if !member.has_role(&org_config.creator_role) {
-                list.retain(|inv| !inv.roles().iter().any(|r| *r == org_config.creator_role));
-            }
-            list
-        } else {
-            Vec::new()
-        };
-
-        let teams = if org_config.teams_enabled {
-            Team::query()
-                .filter(Team::organization_id.eq(org.id))
-                .order_by(Team::created_at.asc())
-                .get()
-                .await?
-        } else {
-            Vec::new()
-        };
-
-        let roles = if org_config.dynamic_access_control_enabled {
-            OrganizationRole::query()
-                .filter(OrganizationRole::organization_id.eq(org.id))
-                .order_by(OrganizationRole::role.asc())
-                .get()
-                .await?
-        } else {
-            Vec::new()
-        };
-
-        Ok(FullOrganization {
-            organization: org,
-            members,
-            invitations,
-            teams,
-            roles,
-        })
     }
 
     /// Lists all organizations that `user` belongs to.

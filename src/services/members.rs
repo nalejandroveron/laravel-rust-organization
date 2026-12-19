@@ -113,6 +113,30 @@ impl MemberManager {
         }
     }
 
+    /// Retrieves a single [`Member`] in `organization_id` by `member_id` (requires org membership).
+    pub async fn get<U: OrganizationUser>(
+        &self,
+        actor: &U,
+        organization_id: Uuid,
+        member_id: Uuid,
+    ) -> laravel::Result<Member> {
+        let is_member = Member::query()
+            .filter(Member::organization_id.eq(organization_id))
+            .filter(Member::user_id.eq(actor.organization_user_id()))
+            .exists()
+            .await?;
+        if !is_member {
+            return Err(OrganizationError::NotAMember.into());
+        }
+
+        Member::query()
+            .filter(Member::id.eq(member_id))
+            .filter(Member::organization_id.eq(organization_id))
+            .first()
+            .await?
+            .ok_or_else(|| OrganizationError::MemberNotFound.into())
+    }
+
     /// Returns `user`'s [`Member`] record inside `organization_id`.
     pub async fn get_member<U: OrganizationUser>(
         &self,

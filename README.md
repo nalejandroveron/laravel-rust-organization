@@ -1,20 +1,17 @@
 # `laravel-rust-organization`
 
-Headless organizations, teams, invitations, feature flags, and policy-driven authorization for **Laravel for Rust** (`laravel-rust` 0.4), inspired by the Better Auth Organization plugin.
+Headless organizations, memberships, teams, invitations, feature flags, and policy-driven RBAC for **Laravel for Rust** (`laravel-rust` 0.4).
 
-## Features
+## Installation
 
-- **Organizations**: Create, update, delete, slug validation & uniqueness, metadata JSON, hydrated full view, per-user limits.
-- **Memberships**: Multi-role comma-separated roles (`owner`, `admin`, `member`, custom static + dynamic roles), role escalation guards, last-owner protection, native SQL pagination & exact-role filtering via `Paginator<Member>`.
-- **Declarative RBAC + Laravel Policies**: Single-source-of-truth `AccessControl` (merge custom resources, extend or revoke default `owner`/`admin`/`member` role permissions, or define custom static roles) paired with native `OrganizationPolicy`, `MemberPolicy`, `InvitationPolicy`, `TeamPolicy`, `OrganizationRolePolicy`, and `Member` helpers (`is_owner()`, `is_admin()`, `has_role()`, `has_permission()`). Refine RBAC rules in your own `#[policy]` structs for model- and context-specific logic.
-- **Optional Dynamic Access Control**: Enable `dynamic_access_control_enabled = true` to let organizations create/rename/delete custom roles at runtime in the `organization_roles` table.
-- **Invitations & Custom Mailables**: Separate CSPRNG secret token (`token_hash` hidden via `#[serde(skip)]`) + default queued `OrganizationInvitationEmail` mailable (overridable via `resources/views/vendor/organization/mail/invitation.html`, or disable the default mailable via `send_default_invitation_email = false` and listen to the `InvitationCreated` Laravel event to send your own `Mailable`). Matches Better Auth's verification rules: `require_email_verification_on_invitation` defaults to `false` for opaque tokens (unregistered invitees can sign up & accept immediately), while `list_for_user` always enforces `laravel::auth::has_verified_email`.
-- **Teams**: Sub-teams within organizations, team-scoped invitations, `maximum_teams`, `maximum_members_per_team`, and `allow_removing_all_teams`.
-- **Feature Flags for Organizations & Teams**: Implements `laravel::feature::HasFeatures` on both `Organization` and `Team`, with route middleware (`RequireOrganizationFeature`, `RequireTeamFeature`, and cascading `RequireTeamOrOrganizationFeature` team→org fallback) and `OrganizationContext::feature_active_with_fallback`.
-- **Laravel Primitives Throughout**: Typed `#[has_many]` / `#[belongs_to]` model relationships, `#[factory]` model factories (`Organization::factory()`, `Member::factory()`, `Team::factory()`, `Invitation::factory()`, `OrganizationRole::factory()`), automatic `laravel::context` propagation (`organization_id`, `organization_slug`, `team_id`), native SQL `Paginator<Member>`, and `laravel::str` slug/random token helpers.
-- **Multi-Strategy Active Organization Context**: Resolves active organization & team from route parameters (`{organization}`), stateless API headers (`X-Organization-Id`, `X-Organization-Slug`, `X-Team-Id`), or Laravel `Session`, with automatic stale/revoked session cleanup and zero-generic route middleware.
+```toml
+[dependencies]
+laravel-rust-organization = "0.3"
+```
 
-## Quick Start
+---
+
+## Setup
 
 ### 1. Implement `OrganizationUser` on your `User` model
 
@@ -36,16 +33,13 @@ impl OrganizationUser for User {
 }
 ```
 
-### 2. Register `OrganizationServiceProvider<User>` and Customize RBAC / Mail in `src/app.rs`
+### 2. Register the service provider in `src/app.rs`
+
+Register `OrganizationServiceProvider::<User>::new()` once. Migrations, error rendering, views, managers, and request user resolution for middleware are wired automatically.
 
 ```rust
 use laravel::Application;
-use laravel::event::Event;
-use laravel::mail::{self, Address};
-use laravel_rust_organization::events::InvitationCreated;
-use laravel_rust_organization::{
-    OrganizationConfig, OrganizationServiceProvider, PermissionRequest, RegistersOrganizations,
-};
+use laravel_rust_organization::{OrganizationConfig, OrganizationServiceProvider};
 
 Application::configure()
     .with_providers(|providers| {
@@ -54,43 +48,131 @@ Application::configure()
     .with_config(|config, _| {
         let org = config.section_mut::<OrganizationConfig>();
         org.teams_enabled = true;
-        // Optional: disable the default mailable if sending your own via InvitationCreated.
-        org.send_default_invitation_email = false;
-    })
-    .with_services(|app| {
-        app.organizations()
-            .access_control(|ac| {
-                // Declare app-specific resource permissions and merge them into existing roles.
-                ac.resource("project", ["create", "update", "delete"])
-                    .extend_role(
-                        "admin",
-                        PermissionRequest::new().allow("project", ["create", "update"]),
-                    )
-                    // Tighten default admin behavior: only owners may delete teams.
-                    .revoke_from_role("admin", PermissionRequest::one("team", "delete"))
-                    // Add a custom static role that can also update organization settings.
-                    .define_role("billing", PermissionRequest::one("organization", "update"));
-            })
-            .invitation_url(|org, inv, token| {
-                format!("https://app.example.com/{}/invites/{}/{}", org.slug, inv.id, token)
-            });
-    })
-    .with_events(|events, _| {
-        events.listen(|event: Event<InvitationCreated>| async move {
-            mail::to(Address::new(&event.invitation.email))
-                .queue(MyCustomInviteEmail::from(&*event))
-                .await
-        });
+        org.dynamic_access_control_enabled = true;
     });
 ```
 
-### 3. Refine RBAC With Laravel `#[policy]` Structs
+---
 
-Use `AccessControl` for role-level permissions, and standard `#[policy]` structs for model- or context-specific rules (such as ownership, archived state, or wrapping built-in policies like `OrganizationPolicy`):
+## Organizations
+
+Inject `OrganizationManager` in handlers or resolve it from the container to create, fetch, update, list, or delete organizations.
+
+```rust
+use laravel::prelude::*;
+use laravel_rust_organization::{
+    CreateOrganizationInput, OrganizationManager, UpdateOrganizationInput,
+};
+use serde_json::json;
+
+pub async fn create_org(
+    user: Authenticated<User>,
+    orgs: Inject<OrganizationManager>,
+) -> laravel::Result<Json<serde_json::Value>> {
+    // Derive slug from name via `from_name`, or pass an explicit slug via `new(name, slug)`.
+    let (org, creator_member) = orgs
+        .create(
+            &*user,
+            CreateOrganizationInput::from_name("Acme Corp")
+                .logo("https://cdn.example.com/acme.png")
+                .metadata(json!({ "plan": "pro" })),
+        )
+        .await?;
+
+    // Check slug availability, fetch by ID or slug, or list organizations for the user.
+    let available = orgs.check_slug("acme-corp").await?;
+    let loaded = orgs.get(&*user, "acme-corp").await?;
+    let mine = orgs.list_for_user(&*user).await?;
+
+    // Update or delete (enforces `organization:update` / `organization:delete` via AccessControl).
+    let updated = orgs
+        .update(&*user, org.id, UpdateOrganizationInput::new().name("Acme Labs"))
+        .await?;
+
+    Ok(Json(json!({
+        "org": updated,
+        "role": creator_member.role,
+        "total_orgs": mine.len(),
+        "slug_available": available,
+        "loaded_id": loaded.id,
+    })))
+}
+```
+
+---
+
+## Memberships
+
+Use `MemberManager` for membership queries (SQL `Paginator<Member>` with optional exact-role filtering), multi-role updates, removal, and leaving. Role escalation (only owners can assign/remove `owner`) and last-owner protection are enforced automatically.
+
+```rust
+use laravel::prelude::*;
+use laravel_rust_organization::{AddMemberInput, MemberIdentifier, MemberManager};
+
+// Server-side direct addition (supports multiple roles and an optional team_id).
+let member = members
+    .add_member(
+        org.id,
+        AddMemberInput::new(alice.id.to_string(), "member")
+            .roles(["admin", "billing"]),
+    )
+    .await?;
+
+// Fetch a member by ID or paginate with optional exact-role filter and sort direction.
+let fetched = members.get(&owner, org.id, member.id).await?;
+let page = members
+    .paginate(&owner, org.id, 25, Some(1), Some("admin"), false)
+    .await?;
+
+// Update roles, remove a member (by MemberId or UserId), or leave voluntarily.
+members
+    .update_member_role(&owner, org.id, member.id, vec!["member".into()])
+    .await?;
+members
+    .remove_member(&owner, org.id, MemberIdentifier::MemberId(member.id))
+    .await?;
+members.leave(&alice, org.id).await?;
+
+// Cleanup utility when deleting a User account across all organizations and teams.
+members.remove_user_from_all(&alice.id.to_string()).await?;
+```
+
+---
+
+## Access Control & Laravel Policies
+
+`AccessControl` is the single RBAC source of truth for static roles (`owner`, `admin`, `member`, plus custom roles) and governs all package policies, managers, `Member::has_permission`, and `RequirePermission` middleware.
+
+### Customize static roles & permissions
+
+```rust
+use laravel::Application;
+use laravel_rust_organization::{PermissionRequest, RegistersOrganizations};
+
+Application::configure().with_services(|app| {
+    app.organizations().access_control(|ac| {
+        // Declare app-specific resource permissions.
+        ac.resource("project", ["create", "update", "delete"])
+            // Merge new permissions into an existing default role.
+            .extend_role(
+                "admin",
+                PermissionRequest::new().allow("project", ["create", "update"]),
+            )
+            // Tighten a default role without rewriting it.
+            .revoke_from_role("admin", PermissionRequest::one("team", "delete"))
+            // Define a custom static role (can include built-in org permissions).
+            .define_role("billing", PermissionRequest::one("organization", "update"));
+    });
+});
+```
+
+### Refine RBAC with Laravel `#[policy]` structs
+
+Use standard `#[policy]` structs for model- or context-specific rules (such as ownership, archived state, or wrapping built-in policies like `OrganizationPolicy`, `MemberPolicy`, `InvitationPolicy`, `TeamPolicy`, and `OrganizationRolePolicy`):
 
 ```rust
 use laravel::auth::{Access, policy};
-use laravel_rust_organization::Member;
+use laravel_rust_organization::{Member, Organization, OrganizationPolicy};
 
 pub struct ProjectPolicy;
 
@@ -98,7 +180,7 @@ pub struct ProjectPolicy;
 impl ProjectPolicy {
     pub async fn update(user: &User, project: &Project) -> laravel::Result<Access> {
         let Some(member) = Member::for_user(user, project.organization_id).await? else {
-            return Ok(Access::deny_as_not_found());
+            return Ok(Access::deny_as_not_found()); // 404 hides cross-tenant existence
         };
 
         if project.archived {
@@ -108,30 +190,216 @@ impl ProjectPolicy {
         if project.created_by == user.id || member.has_permission("project", "update").await? {
             Ok(Access::allow())
         } else {
-            Ok(Access::deny("You cannot update this project."))
+            Ok(Access::deny("Missing project:update permission."))
         }
+    }
+}
+
+pub struct AppOrganizationPolicy;
+
+#[policy]
+impl AppOrganizationPolicy {
+    pub async fn delete(user: &User, org: &Organization) -> laravel::Result<Access> {
+        let access = OrganizationPolicy::delete(user, org).await?;
+        if !access.allowed() {
+            return Ok(access);
+        }
+        // Add app-specific checks here...
+        Ok(Access::allow())
     }
 }
 ```
 
-### 4. Protect Routes & Extract Active Organization State
+Apply policies in handlers or declaratively on `#[laravel::input]` structs:
+
+```rust
+// Imperatively in a handler:
+user.authorize(ProjectPolicy::update, &project).await?;
+
+// Declaratively on a form/request input:
+#[laravel::input]
+#[validate(authorize(OrganizationPolicy::update::<User>, route))]
+pub struct UpdateOrgRequest {
+    #[validate(required, max_length(100))]
+    pub name: String,
+}
+```
+
+---
+
+## Dynamic Roles
+
+Enable `OrganizationConfig::dynamic_access_control_enabled = true` to let organizations manage custom roles at runtime in the `organization_roles` table via `RoleManager`. Permissions must be declared in `AccessControl::resource(...)`.
+
+```rust
+use laravel_rust_organization::{PermissionRequest, RoleManager};
+
+// Create, update (renaming automatically updates members & pending invitations), and delete:
+let role = roles
+    .create_role(
+        &owner,
+        org.id,
+        "publisher",
+        PermissionRequest::one("project", "update"),
+    )
+    .await?;
+
+roles
+    .update_role(
+        &owner,
+        org.id,
+        "publisher",
+        Some("lead_publisher"),
+        Some(
+            PermissionRequest::new()
+                .allow("project", ["create", "update"])
+                .into_map(),
+        ),
+    )
+    .await?;
+
+let fetched = roles.get_role(&owner, org.id, "lead_publisher").await?;
+let page = roles.paginate_roles(&owner, org.id, 25, Some(1)).await?;
+
+let allowed = roles
+    .has_permission(&alice, org.id, PermissionRequest::one("project", "create"))
+    .await?;
+
+roles.delete_role(&owner, org.id, role.id).await?;
+```
+
+---
+
+## Invitations & Custom Mail
+
+`InvitationManager` issues a one-time 64-character CSPRNG token (only its SHA-256 hash is persisted, and `token_hash` is hidden via `#[serde(skip)]`) and queues the default `OrganizationInvitationEmail` mailable.
+
+```rust
+use laravel_rust_organization::{CreateInvitationInput, InvitationLookup, InvitationManager};
+
+// Send an invitation (optionally specifying roles, team_id, or resend = true).
+let created = invitations
+    .invite(
+        &owner,
+        org.id,
+        CreateInvitationInput::new("bob@example.com")
+            .role("admin")
+            .team_id(eng_team.id)
+            .resend(true),
+    )
+    .await?;
+
+// Recipient accepts or rejects using the secret token (or invitation UUID).
+let (accepted, member) = invitations
+    .accept(&bob, InvitationLookup::token(&created.token))
+    .await?;
+
+// Fetch by ID/token, paginate org invitations, or manage lifecycle:
+let fetched = invitations.get(&owner, created.invitation.id).await?;
+let org_invites = invitations
+    .paginate_for_organization(&owner, org.id, 25, Some(1))
+    .await?;
+let pending = invitations.list_for_user(&bob).await?; // requires verified email
+invitations.reject(&bob, InvitationLookup::token(&created.token)).await?;
+invitations.cancel(&owner, created.invitation.id).await?;
+```
+
+### Customizing invitation links & email templates
+
+Configure the acceptance URL with `invitation_url(...)`. To customize the email, either override the view at `resources/views/vendor/organization/mail/invitation.html`, or disable the default mailable and listen to `InvitationCreated`:
+
+```rust
+use laravel::Application;
+use laravel::event::Event;
+use laravel::mail::{self, Address};
+use laravel_rust_organization::events::InvitationCreated;
+use laravel_rust_organization::{OrganizationConfig, RegistersOrganizations};
+
+Application::configure()
+    .with_config(|config, _| {
+        config
+            .section_mut::<OrganizationConfig>()
+            .send_default_invitation_email = false;
+    })
+    .with_services(|app| {
+        app.organizations().invitation_url(|org, inv, token| {
+            format!("https://app.example.com/{}/invites/{}/{}", org.slug, inv.id, token)
+        });
+    })
+    .with_events(|events, _| {
+        events.listen(|event: Event<InvitationCreated>| async move {
+            // `event` carries organization, invitation, plaintext `token`, `url`, and `expires_in_hours`.
+            mail::to(Address::new(&event.invitation.email))
+                .queue(MyCustomInviteEmail::from(&*event))
+                .await
+        });
+    });
+```
+
+---
+
+## Teams
+
+Enable `OrganizationConfig::teams_enabled = true` to manage sub-teams and team memberships with `TeamManager`.
+
+```rust
+use laravel_rust_organization::TeamManager;
+
+let team = teams.create_team(&owner, org.id, "Platform").await?;
+teams.add_team_member(&owner, team.id, alice.id.to_string()).await?;
+teams.update_team(&owner, team.id, "Core Platform").await?;
+
+let fetched = teams.get_team(&alice, team.id).await?;
+let org_teams = teams.paginate_teams(&alice, org.id, 25, Some(1)).await?;
+let team_members = teams.paginate_team_members(&alice, team.id, 25, Some(1)).await?;
+let my_teams = teams.list_user_teams_in_organization(&alice, org.id).await?;
+
+teams.remove_team_member(&owner, team.id, &alice.id.to_string()).await?;
+teams.remove_team(&owner, team.id).await?;
+```
+
+---
+
+## Active Context & Middleware
+
+Middleware resolves the active organization and optional team by precedence:
+1. Route parameter (`{organization}`, matching UUID or slug)
+2. Request headers (`X-Organization-Id`, `X-Organization-Slug`, `X-Team-Id`)
+3. Laravel `Session` (managed via `ActiveOrganizationManager`, with automatic stale/revoked cleanup)
+
+Active IDs are also added to `laravel::context` (`organization_id`, `organization_slug`, `team_id`). All route middlewares are non-generic in `User`:
 
 ```rust
 use laravel::auth::Authenticate;
 use laravel::prelude::*;
 use laravel_rust_organization::{
-    ActiveMember, ActiveOrganization, ActiveTeam, OrganizationContext, RequireActiveOrganization,
-    RequireRole,
+    ActiveMember, ActiveOrganization, ActiveOrganizationManager, ActiveTeam,
+    OrganizationContext, OrganizationIdentifier, RequireActiveOrganization, RequirePermission,
+    RequireRole, ResolveOrganization,
 };
 
 route.middleware(Authenticate).group(|route| {
+    // Optional resolution (extract `Option<OrganizationContext>`).
+    route
+        .get("/dashboard", dashboard)
+        .middleware(ResolveOrganization);
+
+    // Require an active organization.
     route
         .get("/workspace", show_workspace)
         .middleware(RequireActiveOrganization);
 
+    // Gate by role or permission (static + dynamic).
     route
         .get("/billing", show_billing)
         .middleware(RequireRole::any(["owner", "billing"]));
+
+    route
+        .post("/orgs/{organization}/projects", create_project)
+        .middleware(RequirePermission::one("project", "create"));
+
+    // Switch active organization in session.
+    route.post("/workspace/switch/{slug}", switch_org);
 });
 
 pub async fn show_workspace(
@@ -146,23 +414,35 @@ pub async fn show_workspace(
     }))
 }
 
-// Or extract the full context directly (`OrganizationContext` / `Option<OrganizationContext>`):
-pub async fn show_context(ctx: OrganizationContext) -> Json<serde_json::Value> {
+pub async fn dashboard(ctx: Option<OrganizationContext>) -> Json<serde_json::Value> {
     Json(serde_json::json!({
-        "organization": ctx.organization.slug,
-        "roles": ctx.member.roles(),
+        "organization": ctx.map(|c| c.organization.slug),
     }))
+}
+
+pub async fn switch_org(
+    user: Authenticated<User>,
+    session: Session,
+    active: Inject<ActiveOrganizationManager>,
+    Params(slug): Params<String>,
+) -> laravel::Result<Json<serde_json::Value>> {
+    let org = active
+        .set_active_organization(&*user, &session, Some(OrganizationIdentifier::Slug(slug)))
+        .await?;
+    Ok(Json(serde_json::json!({ "active": org.map(|o| o.slug) })))
 }
 ```
 
-### 5. Feature Flags for Organizations & Teams
+---
 
-Both `Organization` and `Team` implement `laravel::feature::HasFeatures`, so you can define native `#[laravel::feature::flag]` functions and enforce them in handlers or routes:
+## Feature Flags
+
+Both `Organization` and `Team` implement `laravel::feature::HasFeatures`, supporting native `#[flag]` definitions, direct checks, and route middleware (including cascading team → organization fallback):
 
 ```rust
 use laravel::feature::{HasFeatures, flag};
 use laravel_rust_organization::{
-    Organization, RequireOrganizationFeature, RequireTeamFeature,
+    Organization, OrganizationContext, RequireOrganizationFeature, RequireTeamFeature,
     RequireTeamOrOrganizationFeature, Team,
 };
 
@@ -181,16 +461,95 @@ pub fn org_beta_editor(_org: &Organization) -> bool {
     false
 }
 
-// Guard routes by company flag, team flag, or cascading team -> company fallback:
-route.get("/ai", ai_handler)
+// Route middleware:
+route
+    .get("/ai", ai_handler)
     .middleware(RequireOrganizationFeature::new(ai_assistant));
 
-route.get("/editor", editor_handler)
+route
+    .get("/team-beta", team_beta_handler)
+    .middleware(RequireTeamFeature::new(team_beta_editor));
+
+route
+    .get("/editor", editor_handler)
     .middleware(RequireTeamOrOrganizationFeature::new(
         team_beta_editor,
         org_beta_editor,
     ));
+
+// Direct checks in handlers:
+let active = ctx
+    .feature_active_with_fallback(team_beta_editor, org_beta_editor)
+    .await?;
 ```
+
+---
+
+## Dynamic Limits & Events
+
+Override static config limits per user/organization/team (for example, based on billing plan) on `app.organizations()`, and react to mutations with native Laravel events in `laravel_rust_organization::events`:
+
+```rust
+use laravel::Application;
+use laravel::event::Event;
+use laravel_rust_organization::events::{MemberAdded, OrganizationCreated};
+use laravel_rust_organization::RegistersOrganizations;
+
+Application::configure()
+    .with_services(|app| {
+        app.organizations()
+            .organization_limit(|_user_id| async { Ok(Some(5)) })
+            .membership_limit(|org| async move {
+                let is_enterprise = org
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m["plan"].as_str())
+                    == Some("enterprise");
+                Ok(if is_enterprise { None } else { Some(25) })
+            })
+            .maximum_teams(|_org| async { Ok(Some(10)) })
+            .maximum_members_per_team(|_org, _team| async { Ok(Some(50)) });
+    })
+    .with_events(|events, _| {
+        events.listen(|event: Event<OrganizationCreated>| async move {
+            tracing::info!(slug = %event.organization.slug, "organization created");
+            Ok(())
+        });
+        events.listen(|event: Event<MemberAdded>| async move {
+            tracing::info!(user = %event.member.user_id, "member joined");
+            Ok(())
+        });
+    });
+```
+
+---
+
+## Model Factories & Configuration
+
+All models ship with `#[factory]` builders and typed relationships (`Organization::members`, `Organization::teams`, `Organization::invitations`, `Organization::roles`):
+
+```rust
+use laravel_rust_organization::{Invitation, Member, Organization, Team};
+
+let org = Organization::factory()
+    .with_metadata(serde_json::json!({ "plan": "enterprise" }))
+    .create()
+    .await?;
+
+let owner = Member::factory()
+    .owner()
+    .for_user(&user)
+    .for_(Member::organization, &org)
+    .create()
+    .await?;
+
+let team = Team::factory().for_(Team::organization, &org).create().await?;
+let invite = Invitation::factory().with_role("admin").for_(Invitation::organization, &org).create().await?;
+```
+
+Every `OrganizationConfig` option can be set in `.with_config(...)` or via environment variables (`ORGANIZATION_TEAMS_ENABLED`, `ORGANIZATION_DYNAMIC_ACCESS_CONTROL_ENABLED`, `ORGANIZATION_LIMIT`, `ORGANIZATION_MEMBERSHIP_LIMIT`, `ORGANIZATION_INVITATION_EXPIRES_IN`, `ORGANIZATION_SEND_DEFAULT_INVITATION_EMAIL`, `ORGANIZATION_AUTO_SET_ACTIVE_ORG_ON_LOGIN`, etc. — see [`OrganizationConfig`](src/config.rs)).
+
+---
 
 ## Testing
 

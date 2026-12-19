@@ -220,14 +220,18 @@ async fn invitation_reinvite_cancel_reject_expiry_and_visibility(
         )
         .await?;
 
-    // Admin listing invitations does NOT see the owner-role invitation (Better Auth rule).
-    let admin_visible = invitations.list_for_organization(&admin, org.id).await?;
-    assert_eq!(admin_visible.len(), 1);
-    assert_eq!(admin_visible[0].email, "vis-dave@example.com");
+    // Admin paginating invitations does NOT see the owner-role invitation (Better Auth rule).
+    let admin_visible = invitations
+        .paginate_for_organization(&admin, org.id, 10, Some(1))
+        .await?;
+    assert_eq!(admin_visible.total(), 1);
+    assert_eq!(admin_visible.items()[0].email, "vis-dave@example.com");
 
     // Owner sees both.
-    let owner_visible = invitations.list_for_organization(&owner, org.id).await?;
-    assert_eq!(owner_visible.len(), 2);
+    let owner_visible = invitations
+        .paginate_for_organization(&owner, org.id, 10, Some(1))
+        .await?;
+    assert_eq!(owner_visible.total(), 2);
 
     // Duplicate invite without resend fails; with resend cancels old and issues new token.
     let err = invitations
