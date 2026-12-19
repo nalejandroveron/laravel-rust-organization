@@ -124,6 +124,17 @@ impl MemberFactory {
     }
 }
 
+/// Builds a SQL condition matching rows whose comma-separated `role` column contains exact `role`.
+pub(crate) fn role_column_contains<M>(
+    column: laravel::model::Column<M, String>,
+    role: &str,
+) -> laravel::db::Condition {
+    column.eq(role)
+        | column.starts_with(format!("{role},"))
+        | column.ends_with(format!(",{role}"))
+        | column.contains(format!(",{role},"))
+}
+
 /// Parses a comma-separated role string into trimmed, non-empty role names.
 pub fn parse_roles(raw: &str) -> Vec<&str> {
     raw.split(',')

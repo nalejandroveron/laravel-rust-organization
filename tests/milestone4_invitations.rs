@@ -391,3 +391,69 @@ async fn custom_invitation_email_via_invitation_created_event() -> laravel::Resu
     })
     .await
 }
+
+#[laravel::test]
+async fn expired_invitations_do_not_count_against_invitation_limit() -> laravel::Result<()> {
+    let app = common::configure()
+        .with_config(|config, _| {
+            config.section_mut::<OrganizationConfig>().invitation_limit = Some(1);
+        })
+        .create();
+
+    app.scope(async || -> laravel::Result<()> {
+        let _mailer = mail::fake();
+        let owner = common::create_verified_user("Owner", "exp-lim-owner@example.com").await?;
+
+        let orgs = app.resolve::<OrganizationManager>().await;
+        let invitations = app.resolve::<InvitationManager>().await;
+
+        let (org, _) = orgs
+            .create(
+                &owner,
+                CreateOrganizationInput::new("Limit Org", "limit-org"),
+            )
+            .await?;
+
+        let first = invitations
+            .invite(
+                &owner,
+                org.id,
+                CreateInvitationInput::new("first@example.com"),
+            )
+            .await?;
+
+        // While first is active, a second invite hits InvitationLimitReached.
+        let err = invitations
+            .invite(
+                &owner,
+                org.id,
+                CreateInvitationInput::new("second@example.com"),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<OrganizationError>(),
+            Some(OrganizationError::InvitationLimitReached)
+        ));
+
+        // Expire the first invitation (remains Pending in DB).
+        let mut first_inv = first.invitation;
+        update!(first_inv {
+            expires_at: laravel::now() - 1.hours(),
+        })
+        .await?;
+
+        // Now a new invitation succeeds because expired invitations don't count toward the limit.
+        let second = invitations
+            .invite(
+                &owner,
+                org.id,
+                CreateInvitationInput::new("second@example.com"),
+            )
+            .await?;
+        assert_eq!(second.invitation.email, "second@example.com");
+
+        Ok(())
+    })
+    .await
+}

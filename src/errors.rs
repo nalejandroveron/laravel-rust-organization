@@ -76,6 +76,12 @@ pub enum OrganizationError {
     #[status(404)]
     RoleNotFound(String),
 
+    #[error(
+        "Role `{0}` is currently assigned to members or active invitations and cannot be deleted."
+    )]
+    #[status(409)]
+    RoleInUse(String),
+
     #[error("Unknown permission `{resource}:{action}`.")]
     #[status(422)]
     UnknownPermission { resource: String, action: String },
@@ -170,6 +176,7 @@ impl OrganizationError {
             Self::RoleAlreadyExists(_) => "role_already_exists",
             Self::ReservedRoleName(_) => "reserved_role_name",
             Self::RoleNotFound(_) => "role_not_found",
+            Self::RoleInUse(_) => "role_in_use",
             Self::UnknownPermission { .. } => "unknown_permission",
             Self::DynamicAccessControlDisabled => "dynamic_access_control_disabled",
             Self::RoleLimitReached => "role_limit_reached",
@@ -236,6 +243,7 @@ mod tests {
             OrganizationError::RoleAlreadyExists("billing".into()),
             OrganizationError::ReservedRoleName("owner".into()),
             OrganizationError::RoleNotFound("billing".into()),
+            OrganizationError::RoleInUse("billing".into()),
             OrganizationError::UnknownPermission {
                 resource: "invoice".into(),
                 action: "void".into(),
@@ -270,6 +278,6 @@ mod tests {
             assert!(seen.insert(code), "duplicate error code `{code}`");
             assert!(!err.to_string().is_empty(), "empty display for {err:?}");
         }
-        assert_eq!(seen.len(), 35);
+        assert_eq!(seen.len(), 36);
     }
 }

@@ -11,7 +11,7 @@ use crate::errors::OrganizationError;
 use crate::events::{DynamicRoleCreated, DynamicRoleDeleted, DynamicRoleUpdated};
 use crate::models::{
     Invitation, InvitationStatus, Member, Organization, OrganizationRole, PermissionMap,
-    format_roles, parse_roles,
+    format_roles, parse_roles, role_column_contains,
 };
 use crate::policies::{OrganizationAction, authorize_member_action};
 use crate::registry::OrganizationRegistry;
@@ -297,13 +297,12 @@ pub async fn member_has_permission(
 
     let org_roles = OrganizationRole::query()
         .filter(OrganizationRole::organization_id.eq(member.organization_id))
+        .filter(OrganizationRole::role.is_in(dynamic_candidates))
         .get()
         .await?;
 
     for org_role in org_roles {
-        if dynamic_candidates.iter().any(|name| name == &org_role.role) {
-            merge_permission_maps(&mut combined, &org_role.permission);
-        }
+        merge_permission_maps(&mut combined, &org_role.permission);
     }
 
     Ok(permission_map_satisfies(&combined, required))
@@ -336,8 +335,10 @@ pub async fn validate_roles_exist(
         return Err(OrganizationError::UnknownRole(unresolved[0].to_owned()).into());
     }
 
+    let unresolved_owned: Vec<String> = unresolved.iter().map(|r| (*r).to_owned()).collect();
     let org_roles = OrganizationRole::query()
         .filter(OrganizationRole::organization_id.eq(organization_id))
+        .filter(OrganizationRole::role.is_in(unresolved_owned))
         .get()
         .await?;
 
@@ -606,6 +607,7 @@ impl RoleManager {
             if target_name != old_name {
                 let members = Member::query()
                     .filter(Member::organization_id.eq(organization_id))
+                    .filter(role_column_contains(Member::role, &old_name))
                     .get()
                     .await?;
                 for mut member in members {
@@ -629,6 +631,7 @@ impl RoleManager {
                 let invitations = Invitation::query()
                     .filter(Invitation::organization_id.eq(organization_id))
                     .filter(Invitation::status.eq(InvitationStatus::Pending))
+                    .filter(role_column_contains(Invitation::role, &old_name))
                     .get()
                     .await?;
                 for mut invitation in invitations {
@@ -663,6 +666,9 @@ impl RoleManager {
     }
 
     /// Deletes a dynamic role from `organization_id`.
+    ///
+    /// Fails with [`OrganizationError::RoleInUse`] if any member or active (pending, non-expired)
+    /// invitation in `organization_id` still references the role.
     pub async fn delete_role<U: OrganizationUser>(
         &self,
         actor: &U,
@@ -676,6 +682,28 @@ impl RoleManager {
         require_actor_action(actor, organization_id, OrganizationAction::RoleDelete).await?;
 
         let role = find_dynamic_role(organization_id, identifier.into()).await?;
+
+        let assigned_to_member = Member::query()
+            .filter(Member::organization_id.eq(organization_id))
+            .filter(role_column_contains(Member::role, &role.role))
+            .exists()
+            .await?;
+        if assigned_to_member {
+            return Err(OrganizationError::RoleInUse(role.role).into());
+        }
+
+        let now: laravel::time::Timestamp = laravel::now().into();
+        let assigned_to_invitation = Invitation::query()
+            .filter(Invitation::organization_id.eq(organization_id))
+            .filter(Invitation::status.eq(InvitationStatus::Pending))
+            .filter(Invitation::expires_at.gt(now))
+            .filter(role_column_contains(Invitation::role, &role.role))
+            .exists()
+            .await?;
+        if assigned_to_invitation {
+            return Err(OrganizationError::RoleInUse(role.role).into());
+        }
+
         let actor_id = actor.organization_user_id();
         db::transaction(async |_| -> laravel::Result<OrganizationRole> {
             role.clone().delete().await?;

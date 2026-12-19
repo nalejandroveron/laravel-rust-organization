@@ -239,7 +239,36 @@ async fn dynamic_access_control_full_lifecycle() -> laravel::Result<()> {
         let fetched = roles.get_role(&owner, org.id, "content_editor").await?;
         assert_eq!(fetched.id, editor.id);
 
-        // Delete role revokes Alice's dynamic permissions.
+        // Deleting a role while assigned to a member fails with RoleInUse.
+        let err = roles
+            .delete_role(&owner, org.id, "content_editor")
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<OrganizationError>(),
+            Some(OrganizationError::RoleInUse(name)) if name == "content_editor"
+        ));
+
+        // Remove the role from Alice; deletion still fails because the pending invitation uses it.
+        let members = app.resolve::<MemberManager>().await;
+        members
+            .update_member_role(&owner, org.id, alice_member.id, vec!["member".to_owned()])
+            .await?;
+        let err = roles
+            .delete_role(&owner, org.id, "content_editor")
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<OrganizationError>(),
+            Some(OrganizationError::RoleInUse(name)) if name == "content_editor"
+        ));
+
+        // Cancel the pending invitation -> now deletion succeeds and Alice lacks the permission.
+        let mut inv_to_cancel = Invitation::find_or_fail(pending_inv.id).await?;
+        laravel::model::update!(inv_to_cancel {
+            status: InvitationStatus::Canceled,
+        })
+        .await?;
         roles.delete_role(&owner, org.id, "content_editor").await?;
         assert!(
             !roles

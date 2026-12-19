@@ -8,7 +8,7 @@ use crate::access::{ROLE_OWNER, validate_roles_exist};
 use crate::config::OrganizationConfig;
 use crate::errors::OrganizationError;
 use crate::events::{MemberAdded, MemberLeft, MemberRemoved, MemberRoleUpdated};
-use crate::models::{Member, Team, TeamMember, format_roles, parse_roles};
+use crate::models::{Member, Team, TeamMember, format_roles, parse_roles, role_column_contains};
 use crate::policies::OrganizationAction;
 use crate::registry::OrganizationRegistry;
 use crate::services::organizations::{
@@ -93,11 +93,7 @@ impl MemberManager {
         let mut query = Member::query().filter(Member::organization_id.eq(organization_id));
 
         if let Some(role) = role_filter.map(str::trim).filter(|r| !r.is_empty()) {
-            let role_match = Member::role.eq(role)
-                | Member::role.starts_with(format!("{role},"))
-                | Member::role.ends_with(format!(",{role}"))
-                | Member::role.contains(format!(",{role},"));
-            query = query.filter(role_match);
+            query = query.filter(role_column_contains(Member::role, role));
         }
 
         let ordered = if sort_desc {
@@ -431,55 +427,41 @@ impl MemberManager {
     /// when deleting a `User` account, since `user_id` is stored as a portable `String`).
     pub async fn remove_user_from_all(&self, user_id: &str) -> laravel::Result<u64> {
         db::transaction(async |_| -> laravel::Result<u64> {
-            let team_memberships = TeamMember::query()
-                .filter(TeamMember::user_id.eq(user_id))
-                .get()
+            db::table("team_members")
+                .filter(db::col("user_id").eq(user_id))
+                .delete()
                 .await?;
-            for tm in team_memberships {
-                tm.delete().await?;
-            }
 
-            let memberships = Member::query()
-                .filter(Member::user_id.eq(user_id))
-                .get()
-                .await?;
-            let count = memberships.len() as u64;
-            for m in memberships {
-                m.delete().await?;
-            }
-
-            Ok(count)
+            db::table("members")
+                .filter(db::col("user_id").eq(user_id))
+                .delete()
+                .await
         })
         .await
     }
 }
 
-pub(crate) async fn count_owners(organization_id: Uuid) -> laravel::Result<usize> {
-    let members = Member::query()
+pub(crate) async fn count_owners(organization_id: Uuid) -> laravel::Result<u64> {
+    Member::query()
         .filter(Member::organization_id.eq(organization_id))
-        .get()
-        .await?;
-    Ok(members.into_iter().filter(|m| m.is_owner()).count())
+        .filter(role_column_contains(Member::role, ROLE_OWNER))
+        .count()
+        .await
 }
 
 pub(crate) async fn remove_user_from_org_teams(
     organization_id: Uuid,
     user_id: &str,
 ) -> laravel::Result<()> {
-    let teams = Team::query()
-        .filter(Team::organization_id.eq(organization_id))
-        .get()
+    let org_teams = db::table("teams")
+        .select(["id"])
+        .filter(db::col("organization_id").eq(organization_id));
+
+    db::table("team_members")
+        .filter(db::col("user_id").eq(user_id) & db::col("team_id").is_in(org_teams))
+        .delete()
         .await?;
-    for team in teams {
-        let links = TeamMember::query()
-            .filter(TeamMember::team_id.eq(team.id))
-            .filter(TeamMember::user_id.eq(user_id))
-            .get()
-            .await?;
-        for link in links {
-            link.delete().await?;
-        }
-    }
+
     Ok(())
 }
 

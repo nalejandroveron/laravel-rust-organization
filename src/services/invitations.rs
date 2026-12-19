@@ -16,6 +16,7 @@ use crate::events::{
 use crate::mail::{OrganizationInvitationEmail, generate_invitation_token, hash_invitation_token};
 use crate::models::{
     Invitation, InvitationStatus, Member, Team, TeamMember, format_roles, parse_roles,
+    role_column_contains,
 };
 use crate::policies::{OrganizationAction, authorize_member_action};
 use crate::registry::OrganizationRegistry;
@@ -177,19 +178,15 @@ impl InvitationManager {
             }
         }
 
-        // Check existing pending invitations for (organization_id, email).
+        // Check existing active (pending, non-expired) invitations for (organization_id, email).
         let now: laravel::time::Timestamp = laravel::now().into();
-        let existing_pending = Invitation::query()
+        let active_existing = Invitation::query()
             .filter(Invitation::organization_id.eq(organization_id))
             .filter(Invitation::email.eq(&email))
             .filter(Invitation::status.eq(InvitationStatus::Pending))
+            .filter(Invitation::expires_at.gt(now))
             .get()
             .await?;
-
-        let active_existing: Vec<Invitation> = existing_pending
-            .into_iter()
-            .filter(|inv| inv.expires_at > now)
-            .collect();
 
         let should_cancel_existing =
             org_config.cancel_pending_invitations_on_reinvite || input.resend;
@@ -198,7 +195,7 @@ impl InvitationManager {
             return Err(OrganizationError::InvitationAlreadyExists(email).into());
         }
 
-        // Enforce inviter pending invitation limit.
+        // Enforce inviter active pending invitation limit (expired invitations do not count).
         let inv_limit = match &registry.resolvers().invitation_limit {
             Some(resolver) => resolver(inviter_id.clone(), org.clone()).await?,
             None => org_config.invitation_limit,
@@ -208,6 +205,7 @@ impl InvitationManager {
                 .filter(Invitation::organization_id.eq(organization_id))
                 .filter(Invitation::inviter_id.eq(&inviter_id))
                 .filter(Invitation::status.eq(InvitationStatus::Pending))
+                .filter(Invitation::expires_at.gt(now))
                 .count()
                 .await?;
             // Account for existing ones we are about to cancel if re-inviting.
@@ -585,12 +583,10 @@ impl InvitationManager {
         let mut query = Invitation::query().filter(Invitation::organization_id.eq(organization_id));
 
         if !member.has_role(&org_config.creator_role) {
-            let creator = org_config.creator_role.as_str();
-            let grants_creator = Invitation::role.eq(creator)
-                | Invitation::role.starts_with(format!("{creator},"))
-                | Invitation::role.ends_with(format!(",{creator}"))
-                | Invitation::role.contains(format!(",{creator},"));
-            query = query.filter(!grants_creator);
+            query = query.filter(!role_column_contains(
+                Invitation::role,
+                &org_config.creator_role,
+            ));
         }
 
         let pending = query
@@ -622,17 +618,13 @@ impl InvitationManager {
     pub async fn list_for_email(&self, email: &str) -> laravel::Result<Vec<Invitation>> {
         let normalized = normalize_email(email);
         let now: laravel::time::Timestamp = laravel::now().into();
-        let pending = Invitation::query()
+        Invitation::query()
             .filter(Invitation::email.eq(normalized))
             .filter(Invitation::status.eq(InvitationStatus::Pending))
+            .filter(Invitation::expires_at.gt(now))
             .order_by(Invitation::created_at.desc())
             .get()
-            .await?;
-
-        Ok(pending
-            .into_iter()
-            .filter(|inv| inv.expires_at > now)
-            .collect())
+            .await
     }
 }
 

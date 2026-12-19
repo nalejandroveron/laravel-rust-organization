@@ -234,11 +234,19 @@ impl TeamManager {
         user: &U,
         organization_id: Uuid,
     ) -> laravel::Result<Vec<Team>> {
-        let all = self.list_user_teams(user).await?;
-        Ok(all
-            .into_iter()
-            .filter(|team| team.organization_id == organization_id)
-            .collect())
+        let config = laravel::config();
+        ensure_teams_enabled(config.section::<OrganizationConfig>())?;
+
+        let user_team_ids = db::table("team_members")
+            .select(["team_id"])
+            .filter(db::col("user_id").eq(user.organization_user_id()));
+
+        Team::query()
+            .filter(Team::organization_id.eq(organization_id))
+            .filter(Team::id.is_in(user_team_ids))
+            .order_by(Team::created_at.asc())
+            .get()
+            .await
     }
 
     /// Paginates members of `team_id` using Laravel's native SQL [`Paginator<TeamMember>`]

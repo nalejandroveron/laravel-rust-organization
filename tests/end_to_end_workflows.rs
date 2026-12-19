@@ -443,9 +443,30 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
         .assert_ok()
         .assert_json_path("created_by_role", "finance_ops");
 
-    // 8. Deleting the dynamic role revokes Alice's invoice permission immediately.
+    // 8. Deleting a dynamic role while assigned fails with RoleInUse; reassigning Alice revokes
+    //    her invoice permission and allows deleting the role cleanly.
     app.scope(async || -> laravel::Result<()> {
         let roles = laravel::container::resolve::<RoleManager>().await?;
+        let members = laravel::container::resolve::<MemberManager>().await?;
+
+        let err = roles
+            .delete_role(
+                &owner,
+                org_a_id,
+                RoleIdentifier::Name("finance_ops".to_owned()),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err.downcast_ref::<OrganizationError>(),
+            Some(OrganizationError::RoleInUse(name)) if name == "finance_ops"
+        ));
+
+        let alice_member = members.get_member(&invitee, org_a_id).await?;
+        members
+            .update_member_role(&owner, org_a_id, alice_member.id, vec!["member".to_owned()])
+            .await?;
+
         roles
             .delete_role(
                 &owner,
