@@ -6,7 +6,7 @@ Headless organizations, memberships, teams, invitations, feature flags, and poli
 
 ```toml
 [dependencies]
-laravel-rust-organization = "0.5.0"
+laravel-rust-organization = "0.6.0"
 ```
 
 ---
@@ -33,7 +33,7 @@ impl OrganizationUser for User {
 
 ### 2. Register the service provider in `src/app.rs`
 
-Register `OrganizationServiceProvider::<User>::new()` once. Migrations, error rendering, views, page discovery, managers, default configuration (loaded from `ORGANIZATION_*` environment variables), and request user resolution for middleware are wired automatically.
+Register `OrganizationServiceProvider::<User>::new()` once. Migrations, error rendering, views, translations, the `organization:lang:publish` console command, page discovery, managers, default configuration (loaded from `ORGANIZATION_*` environment variables), and request user resolution for middleware are wired automatically.
 
 ```rust
 use laravel::Application;
@@ -353,7 +353,7 @@ pub fn routes(route: &mut Router) {
 
 ### Customizing invitation email templates & custom URLs
 
-The default `OrganizationInvitationEmail` extends `laravel::mail.message` and uses `laravel::mail.components`. To customize its wording or layout without writing a custom mailable, place an override view at `resources/views/vendor/organization/mail/invitation.html`.
+The default `OrganizationInvitationEmail` extends `laravel::mail.message`, uses `laravel::mail.components`, and localizes its subject and body via `laravel::lang` (see [Localization](#localization) to translate or adjust wording via `lang/<locale>.json`). To customize the layout without writing a custom mailable, place an override view at `resources/views/vendor/organization/mail/invitation.html`.
 
 If you need a custom acceptance URL shape (for example, an external SPA URL or embedding `org.slug` / `invitation.id`) — or want to send your own mailable via the `InvitationCreated` event — register `invitation_url(...)` (which overrides the marked page when set) and optionally disable the default email:
 
@@ -571,6 +571,34 @@ Application::configure()
         });
     });
 ```
+
+---
+
+## Localization
+
+`laravel-rust-organization` integrates with Laravel for Rust 0.5's localization system (`laravel::lang`):
+
+- **Invitation emails** translate their subject, body, CTA button, expiry pluralization (`trans_choice`), and subcopy in the active locale. To invite a recipient in a specific language (independent of the inviter's current request locale), chain `.locale(...)` on `CreateInvitationInput`:
+
+  ```rust
+  invitations
+      .invite(
+          &owner,
+          org.id,
+          CreateInvitationInput::new("mateo@example.com")
+              .role("admin")
+              .locale("es"),
+      )
+      .await?;
+  ```
+
+- **JSON error responses** render `OrganizationError::translated_message()` in the active request locale (while `Display` keeps English for logs and backtraces).
+- **Bundled package translations**: `OrganizationServiceProvider` registers the crate's embedded `lang/` directory (currently shipping Spanish `lang/es.json`) via `app.translations(...)`. Your application's own `lang/<locale>.json` files always take precedence over package translations, and package locales never alter `request.preferred_locale()` negotiation.
+- **Publishing keys for a new language**: run the included console command to merge every translatable message key from `laravel-rust-organization` into your application's `lang/<locale>.json` without overwriting existing translations:
+
+  ```shell
+  laravel organization:lang:publish fr
+  ```
 
 ---
 

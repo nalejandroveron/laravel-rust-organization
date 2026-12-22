@@ -1,4 +1,5 @@
 use laravel::errors::{Errors, Status};
+use laravel::lang;
 use laravel::prelude::*;
 use serde_json::json;
 
@@ -202,6 +203,107 @@ impl OrganizationError {
             Self::InvalidUserId(_) => "invalid_user_id",
         }
     }
+
+    /// Returns this error's message translated into the active application locale via
+    /// [`laravel::lang::get!`].
+    ///
+    /// Falls back to the English wording when no translation is defined for the current locale.
+    ///
+    /// # Panics
+    ///
+    /// Panics if called outside a running Laravel application context.
+    pub fn translated_message(&self) -> String {
+        match self {
+            Self::Unauthenticated => lang::get!("Authentication is required."),
+            Self::OrganizationLimitReached => {
+                lang::get!("You have reached the maximum number of organizations.")
+            }
+            Self::SlugTaken(slug) => {
+                lang::get!("Organization slug `:slug` is already taken.", slug = slug)
+            }
+            Self::InvalidSlug(slug) => {
+                lang::get!("Organization slug `:slug` is invalid.", slug = slug)
+            }
+            Self::OrganizationNotFound => lang::get!("Organization not found."),
+            Self::NoActiveOrganization => lang::get!("No active organization is selected."),
+            Self::NotAMember => lang::get!("You are not a member of this organization."),
+            Self::MemberNotFound => lang::get!("Member not found."),
+            Self::AlreadyAMember => lang::get!("User is already a member of this organization."),
+            Self::MembershipLimitReached => {
+                lang::get!("This organization has reached its membership limit.")
+            }
+            Self::InsufficientPermissions => {
+                lang::get!("You do not have permission to perform this action.")
+            }
+            Self::LastOwnerCannotBeRemoved => {
+                lang::get!("Cannot remove or demote the last owner of an organization.")
+            }
+            Self::OwnerRoleEscalationDenied => {
+                lang::get!("Only an organization owner may assign or modify the owner role.")
+            }
+            Self::UnknownRole(role) => lang::get!("Unknown role `:role`.", role = role),
+            Self::RoleAlreadyExists(role) => lang::get!(
+                "Role `:role` already exists in this organization.",
+                role = role
+            ),
+            Self::ReservedRoleName(role) => lang::get!(
+                "Role `:role` is reserved and cannot be created or modified dynamically.",
+                role = role
+            ),
+            Self::RoleNotFound(role) => lang::get!("Role `:role` not found.", role = role),
+            Self::RoleInUse(role) => lang::get!(
+                "Role `:role` is currently assigned to members or active invitations and cannot be deleted.",
+                role = role
+            ),
+            Self::UnknownPermission { resource, action } => lang::get!(
+                "Unknown permission `:resource::action`.",
+                resource = resource,
+                action = action
+            ),
+            Self::DynamicAccessControlDisabled => {
+                lang::get!("Dynamic access control is disabled.")
+            }
+            Self::RoleLimitReached => {
+                lang::get!("This organization has reached its maximum number of dynamic roles.")
+            }
+            Self::InvitationNotFound => lang::get!("Invitation not found."),
+            Self::InvitationAlreadyExists(email) => lang::get!(
+                "An active invitation already exists for `:email`.",
+                email = email
+            ),
+            Self::InvitationExpired => lang::get!("This invitation has expired."),
+            Self::InvitationNotPending => lang::get!("This invitation is no longer pending."),
+            Self::InvitationEmailMismatch => {
+                lang::get!("This invitation belongs to a different email address.")
+            }
+            Self::InvitationLimitReached => {
+                lang::get!("You have reached the maximum number of pending invitations.")
+            }
+            Self::EmailVerificationRequired => lang::get!(
+                "You must verify your email address before performing this invitation action."
+            ),
+            Self::TeamsDisabled => lang::get!("Teams are disabled."),
+            Self::TeamNotFound => lang::get!("Team not found."),
+            Self::TeamLimitReached => {
+                lang::get!("This organization has reached its maximum number of teams.")
+            }
+            Self::TeamMemberLimitReached => {
+                lang::get!("This team has reached its maximum number of members.")
+            }
+            Self::CannotRemoveLastTeam => {
+                lang::get!("Cannot remove the last remaining team in this organization.")
+            }
+            Self::AlreadyATeamMember => lang::get!("User is already a member of this team."),
+            Self::TeamMemberNotFound => lang::get!("User is not a member of this team."),
+            Self::FeatureInactive(feature) => lang::get!(
+                "Feature `:feature` is not active for this tenant.",
+                feature = feature
+            ),
+            Self::InvalidUserId(reason) => {
+                lang::get!("Invalid user identifier: :reason", reason = reason)
+            }
+        }
+    }
 }
 
 /// Registers default reporting suppression and structured JSON error rendering for [`OrganizationError`].
@@ -215,7 +317,7 @@ pub(crate) fn register_error_handling(errors: &mut Errors) {
 
         let body = json!({
             "error": error.code(),
-            "message": error.to_string(),
+            "message": error.translated_message(),
         });
 
         Some((status, Json(body)).into_response())

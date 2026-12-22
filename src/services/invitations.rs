@@ -34,6 +34,10 @@ pub struct CreateInvitationInput {
     /// If `true` and a pending invitation already exists for the same email, cancels/replaces it
     /// and sends a fresh invitation.
     pub resend: bool,
+    /// Optional locale used when rendering and sending the default invitation email.
+    ///
+    /// When `None`, Laravel uses the current request's locale.
+    pub locale: Option<String>,
 }
 
 impl CreateInvitationInput {
@@ -43,6 +47,7 @@ impl CreateInvitationInput {
             roles: None,
             team_id: None,
             resend: false,
+            locale: None,
         }
     }
 
@@ -67,6 +72,12 @@ impl CreateInvitationInput {
 
     pub fn resend(mut self, resend: bool) -> Self {
         self.resend = resend;
+        self
+    }
+
+    /// Sets the locale used when sending the default invitation email (for example, `"es"`).
+    pub fn locale(mut self, locale: impl Into<String>) -> Self {
+        self.locale = Some(locale.into());
         self
     }
 }
@@ -283,9 +294,11 @@ impl InvitationManager {
                 expires_in_hours,
             };
 
-            mail::to(Address::new(&invitation.email))
-                .queue(mailable)
-                .await?;
+            let mut pending = mail::to(Address::new(&invitation.email));
+            if let Some(locale) = input.locale.as_deref() {
+                pending = pending.locale(locale);
+            }
+            pending.queue(mailable).await?;
         }
 
         Ok(CreatedInvitation {

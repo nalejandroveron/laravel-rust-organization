@@ -54,18 +54,42 @@ async fn invite_mail_token_and_unregistered_signup_accept_flow() -> laravel::Res
             "https://app.test/orgs/invite-org/accept?token={}",
             created.token
         );
-        assert_eq!(queued[0].mailable().url.as_deref(), Some(expected_url.as_str()));
+        assert_eq!(
+            queued[0].mailable().url.as_deref(),
+            Some(expected_url.as_str())
+        );
 
         let rendered = mail::render(queued[0].mailable().clone())?;
-        let html = rendered.html().expect("invitation email should render HTML");
-        let text = rendered.text().expect("invitation email should render plain text");
-        assert!(html.contains("<h1>You&#x27;ve been invited to join Invite Org</h1>") || html.contains("<h1>You've been invited to join Invite Org</h1>"), "{html}");
-        assert!(html.contains("<strong>Owner</strong> invited you to join <strong>Invite Org</strong> as <code>admin</code>."), "{html}");
-        assert!(html.contains(&format!(r#"href="{expected_url}""#)), "{html}");
+        let html = rendered
+            .html()
+            .expect("invitation email should render HTML");
+        let text = rendered
+            .text()
+            .expect("invitation email should render plain text");
+        assert!(
+            html.contains("<h1>You&#039;ve been invited to join Invite Org</h1>")
+                || html.contains("<h1>You&#x27;ve been invited to join Invite Org</h1>")
+                || html.contains("<h1>You've been invited to join Invite Org</h1>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("Owner invited you to join Invite Org as admin."),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!(r#"href="{expected_url}""#)),
+            "{html}"
+        );
         assert!(html.contains("Accept invitation"), "{html}");
         assert!(html.contains("class=\"subcopy\""), "{html}");
-        assert!(!html.contains("# You've") && !html.contains("**Owner**"), "{html}");
-        assert!(text.contains(&format!("Accept invitation: {expected_url}")), "{text}");
+        assert!(
+            !html.contains("# You've") && !html.contains("**Owner**"),
+            "{html}"
+        );
+        assert!(
+            text.contains(&format!("Accept invitation: {expected_url}")),
+            "{text}"
+        );
         assert!(text.contains("48 hours"), "{text}");
 
         // Now the invited person signs up (email NOT verified yet).
@@ -486,9 +510,7 @@ async fn default_invitation_email_renders_without_url_or_inviter_name() -> larav
     let text = rendered.text().expect("plain text body");
 
     assert!(
-        html.contains(
-            "You have been invited to join <strong>Solo Corp</strong> as <code>member</code>."
-        ),
+        html.contains("You have been invited to join Solo Corp as member."),
         "{html}"
     );
     assert!(html.contains("expires in 1 hour."), "{html}");

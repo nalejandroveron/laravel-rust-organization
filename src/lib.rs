@@ -7,6 +7,7 @@ pub mod context;
 pub mod errors;
 pub mod events;
 pub mod features;
+pub mod lang;
 pub mod mail;
 pub mod middleware;
 pub mod models;
@@ -32,6 +33,7 @@ pub use features::{
 };
 #[doc(hidden)]
 pub use inventory as __inventory;
+pub use lang::PublishTranslations;
 /// Marks a route handler as a well-known organization page, mirroring `#[laravel::auth::page(..)]`.
 ///
 /// The attribute leaves the handler untouched so you register and link to it as usual. Standard

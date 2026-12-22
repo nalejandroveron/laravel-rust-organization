@@ -3,23 +3,23 @@
 {% import "laravel::mail.components" as mail %}
 
 {% block content %}
-    <h1>You've been invited to join {{ organization_name }}</h1>
+    <h1>{{ __("You've been invited to join :organization", organization=organization_name) }}</h1>
 
     {% if inviter_name %}
-    <p><strong>{{ inviter_name }}</strong> invited you to join <strong>{{ organization_name }}</strong> as <code>{{ role }}</code>.</p>
+    <p>{{ __(":inviter invited you to join :organization as :role.", inviter=inviter_name, organization=organization_name, role=role) }}</p>
     {% else %}
-    <p>You have been invited to join <strong>{{ organization_name }}</strong> as <code>{{ role }}</code>.</p>
+    <p>{{ __("You have been invited to join :organization as :role.", organization=organization_name, role=role) }}</p>
     {% endif %}
 
     {% if url %}
-    {{ mail.button("Accept invitation", url) }}
+    {{ mail.button(__("Accept invitation"), url) }}
     {% endif %}
 
-    <p>This invitation expires in {{ expires_in_hours }} {% if expires_in_hours == 1 %}hour{% else %}hours{% endif %}. If you were not expecting this invitation, you can safely ignore this email.</p>
+    <p>{{ trans_choice(expires_in_hours, "This invitation expires in :count hour. If you were not expecting this invitation, you can safely ignore this email.", "This invitation expires in :count hours. If you were not expecting this invitation, you can safely ignore this email.") }}</p>
 {% endblock %}
 
 {% block subcopy %}
     {% if url %}
-    {% call mail.subcopy() %}If the button doesn't work, paste this URL into your browser: <a href="{{ url }}">{{ url }}</a>{% endcall %}
+    {% call mail.subcopy() %}{{ __("If the button doesn't work, paste this URL into your browser:") }} <a href="{{ url }}">{{ url }}</a>{% endcall %}
     {% endif %}
 {% endblock %}

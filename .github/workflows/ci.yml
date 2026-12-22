@@ -67,6 +67,7 @@ jobs:
           cargo package --list > package-files.txt
           cat package-files.txt
           grep -q "database/migrations/" package-files.txt
+          grep -q "lang/es.json" package-files.txt
           grep -q "resources/views/mail/invitation.html" package-files.txt
           grep -q "LICENSE" package-files.txt
           grep -q "README.md" package-files.txt

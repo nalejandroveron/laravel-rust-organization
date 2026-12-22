@@ -8,14 +8,16 @@ use crate::access::RoleManager;
 use crate::config::OrganizationConfig;
 use crate::context::ActiveOrganizationManager;
 use crate::errors::register_error_handling;
+use crate::lang::PublishTranslations;
 use crate::registry::{OrganizationRegistry, RegistersOrganizations};
 use crate::services::{InvitationManager, MemberManager, OrganizationManager, TeamManager};
 use crate::user::{OrganizationUser, register_user_key_schema, require_registered_user_schema};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
-/// Registers `laravel-rust-organization` configuration, migrations, error rendering, views, and services
-/// into a consuming Laravel for Rust application.
+/// Registers `laravel-rust-organization` configuration, migrations, error rendering, views,
+/// translations, console commands, page discovery, and services into a consuming Laravel for Rust
+/// application.
 ///
 /// Register it in `src/app.rs` parameterized with your application's [`OrganizationUser`] model:
 ///
@@ -68,6 +70,8 @@ impl<U: OrganizationUser> ServiceProvider for OrganizationServiceProvider<U> {
         app.migrations().add(migrations());
         app.views()
             .namespace("organization", laravel::embed!("resources/views"));
+        app.translations(laravel::embed!("lang"));
+        app.commands().add::<PublishTranslations>();
         register_error_handling(app.errors());
 
         // Ensure `OrganizationRegistry` is always bound in the container, discovers any

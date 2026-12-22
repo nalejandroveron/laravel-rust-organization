@@ -1,5 +1,6 @@
 use std::fmt::Write as _;
 
+use laravel::lang;
 use laravel::mail::{Mailable, Message};
 use laravel::str::Uuid;
 use laravel::view::{data, view};
@@ -8,7 +9,9 @@ use sha2::{Digest, Sha256};
 
 /// Default mailable queued when an organization invitation is created.
 ///
-/// Consuming applications can override the template by placing a file at
+/// The subject and template are localized through `laravel::lang` (using the active request locale
+/// or [`CreateInvitationInput::locale`](crate::CreateInvitationInput::locale)). Consuming
+/// applications can override wording in `lang/<locale>.json`, replace the template at
 /// `resources/views/vendor/organization/mail/invitation.html`, or disable the default email via
 /// `OrganizationConfig::send_default_invitation_email = false` and listen to
 /// [`InvitationCreated`](crate::events::InvitationCreated) to send their own mailable.
@@ -34,9 +37,9 @@ pub struct OrganizationInvitationEmail {
 impl Mailable for OrganizationInvitationEmail {
     fn build(&self) -> laravel::Result<Message> {
         Ok(Message::new()
-            .subject(format!(
-                "You've been invited to join {}",
-                self.organization_name
+            .subject(lang::get!(
+                "You've been invited to join :organization",
+                organization = self.organization_name
             ))
             .view(view(
                 "organization::mail.invitation",
@@ -102,22 +105,29 @@ mod tests {
         assert_ne!(a, c);
     }
 
-    #[test]
-    fn default_mailable_builds_message_successfully() {
-        let email = OrganizationInvitationEmail {
-            invitation_id: laravel::str::uuid(),
-            organization_id: laravel::str::uuid(),
-            organization_name: "Acme Corp".to_owned(),
-            organization_slug: "acme-corp".to_owned(),
-            email: "invitee@example.com".to_owned(),
-            role: "admin".to_owned(),
-            inviter_email: "owner@example.com".to_owned(),
-            inviter_name: Some("Alice".to_owned()),
-            token: "tok-123".to_owned(),
-            url: Some("https://app.test/invites/tok-123".to_owned()),
-            expires_in_hours: 48,
-        };
+    #[tokio::test]
+    async fn default_mailable_builds_message_successfully() {
+        let app = laravel::Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .create();
 
-        assert!(email.build().is_ok());
+        app.scope(async || {
+            let email = OrganizationInvitationEmail {
+                invitation_id: laravel::str::uuid(),
+                organization_id: laravel::str::uuid(),
+                organization_name: "Acme Corp".to_owned(),
+                organization_slug: "acme-corp".to_owned(),
+                email: "invitee@example.com".to_owned(),
+                role: "admin".to_owned(),
+                inviter_email: "owner@example.com".to_owned(),
+                inviter_name: Some("Alice".to_owned()),
+                token: "tok-123".to_owned(),
+                url: Some("https://app.test/invites/tok-123".to_owned()),
+                expires_in_hours: 48,
+            };
+
+            assert!(email.build().is_ok());
+        })
+        .await;
     }
 }
