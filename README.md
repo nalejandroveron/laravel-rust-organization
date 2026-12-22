@@ -6,7 +6,7 @@ Headless organizations, memberships, teams, invitations, feature flags, and poli
 
 ```toml
 [dependencies]
-laravel-rust-organization = "0.4"
+laravel-rust-organization = "0.5.0"
 ```
 
 ---
@@ -33,7 +33,7 @@ impl OrganizationUser for User {
 
 ### 2. Register the service provider in `src/app.rs`
 
-Register `OrganizationServiceProvider::<User>::new()` once. Migrations, error rendering, views, managers, default configuration (loaded from `ORGANIZATION_*` environment variables), and request user resolution for middleware are wired automatically.
+Register `OrganizationServiceProvider::<User>::new()` once. Migrations, error rendering, views, page discovery, managers, default configuration (loaded from `ORGANIZATION_*` environment variables), and request user resolution for middleware are wired automatically.
 
 ```rust
 use laravel::Application;
@@ -44,7 +44,24 @@ Application::configure().with_providers(|providers| {
 });
 ```
 
-### 3. Override configuration *(optional)*
+### 3. Mark your invitation page *(optional)*
+
+If your application sends organization invitations, mark the route handler that shows the invitation acceptance screen with `#[laravel_rust_organization::page(accept_invitation)]` — mirroring `#[laravel::auth::page(reset_password)]`. `OrganizationServiceProvider` automatically discovers marked handlers in the `"app"` crate, so no extra registration is needed:
+
+```rust
+use laravel::routing::{Params, Router};
+
+#[laravel_rust_organization::page(accept_invitation)]
+pub async fn show_invitation(Params(token): Params<String>) -> String {
+    format!("Accept invitation {token}")
+}
+
+pub fn routes(route: &mut Router) {
+    route.get("/invitations/{token}", show_invitation);
+}
+```
+
+### 4. Override configuration *(optional)*
 
 All settings work out of the box with defaults and can be configured via `ORGANIZATION_*` environment variables (see [Configuration](#configuration)). To override defaults in code — for example, to enable teams or dynamic roles — chain `.with_config(...)`:
 
@@ -311,9 +328,34 @@ invitations.reject(&bob, InvitationLookup::token(&created.token)).await?;
 invitations.cancel(&owner, created.invitation.id).await?;
 ```
 
-### Customizing invitation links & email templates
+### Marking the invitation acceptance page *(recommended)*
 
-Configure the acceptance URL with `invitation_url(...)`. To customize the email, either override the view at `resources/views/vendor/organization/mail/invitation.html`, or disable the default mailable and listen to `InvitationCreated`:
+Just like `#[laravel::auth::page(reset_password)]`, annotate the route handler that renders your invitation acceptance screen with `#[laravel_rust_organization::page(accept_invitation)]`:
+
+```rust
+use laravel::routing::{Params, Router};
+
+#[laravel_rust_organization::page(accept_invitation)]
+pub async fn show_invitation(Params(token): Params<String>) -> laravel::inertia::Page {
+    laravel::inertia::render("invitations/Accept", laravel::inertia::props! { token })
+}
+
+// routes/web.rs
+pub fn routes(route: &mut Router) {
+    route.get("/invitations/{token}", show_invitation);
+}
+```
+
+- The attribute does not alter your handler, so you route it and link to it as usual.
+- `OrganizationServiceProvider` discovers the `"app"` crate automatically — no extra `src/app.rs` wiring is required. (If your marked handler lives in another crate, such as a workspace package or integration test, call `app.organizations().discover(env!("CARGO_CRATE_NAME"))` in `with_services`, matching `auth.discover(...)`.)
+- Links are built with `laravel::url::route` using the current request origin or `APP_URL`: a route with `{token}` fills the path segment (`/invitations/<token>`), and a route without `{token}` receives `?token=<token>` in the query string.
+- Application boot validates the marked handler early, failing if two handlers are marked `accept_invitation` or if no route uses it.
+
+### Customizing invitation email templates & custom URLs
+
+The default `OrganizationInvitationEmail` extends `laravel::mail.message` and uses `laravel::mail.components`. To customize its wording or layout without writing a custom mailable, place an override view at `resources/views/vendor/organization/mail/invitation.html`.
+
+If you need a custom acceptance URL shape (for example, an external SPA URL or embedding `org.slug` / `invitation.id`) — or want to send your own mailable via the `InvitationCreated` event — register `invitation_url(...)` (which overrides the marked page when set) and optionally disable the default email:
 
 ```rust
 use laravel::Application;
@@ -329,6 +371,7 @@ Application::configure()
             .send_default_invitation_email = false;
     })
     .with_services(|app| {
+        // Optional escape hatch when a marked #[page(accept_invitation)] route isn't enough.
         app.organizations().invitation_url(|org, inv, token| {
             format!("https://app.example.com/{}/invites/{}/{}", org.slug, inv.id, token)
         });

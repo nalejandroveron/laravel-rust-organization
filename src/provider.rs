@@ -70,10 +70,13 @@ impl<U: OrganizationUser> ServiceProvider for OrganizationServiceProvider<U> {
             .namespace("organization", laravel::embed!("resources/views"));
         register_error_handling(app.errors());
 
-        // Ensure `OrganizationRegistry` is always bound in the container and knows how to resolve
-        // the authenticated `U: OrganizationUser` from incoming HTTP requests without requiring
-        // route middleware to repeat `<User>`.
-        app.organizations().set_user_id_resolver::<U>();
+        // Ensure `OrganizationRegistry` is always bound in the container, discovers any
+        // `#[laravel_rust_organization::page(..)]` handlers in the standard `app` crate, and knows
+        // how to resolve the authenticated `U: OrganizationUser` from incoming HTTP requests
+        // without requiring route middleware to repeat `<User>`.
+        app.organizations()
+            .discover("app")
+            .set_user_id_resolver::<U>();
 
         app.singleton(async |_| Ok(RoleManager::new()));
         app.singleton(async |_| Ok(OrganizationManager::new()));
@@ -88,6 +91,7 @@ impl<U: OrganizationUser> ServiceProvider for OrganizationServiceProvider<U> {
 
         let config = app.config().section::<OrganizationConfig>();
         let registry = app.resolve::<OrganizationRegistry>().await?;
+        registry.validate_pages_on_boot()?;
         let ac = registry.access_control_ref();
 
         ac.validate_static_roles().map_err(|err| {

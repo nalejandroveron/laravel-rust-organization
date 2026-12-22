@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use laravel::container::Registrar;
 use laravel::http::Request;
+use laravel::routing::RouteHandler;
 use laravel::str::Uuid;
 
 use crate::access::AccessControl;
 use crate::models::{Invitation, Organization, PermissionMap, Team};
+use crate::pages::{__Page, __PageKind, OrganizationPages};
 use crate::user::{OrganizationUser, UserId};
 
 /// Internal boxed `Send` future used for type-erased resolvers.
@@ -84,6 +86,7 @@ impl std::fmt::Debug for OrganizationResolvers {
 pub struct OrganizationRegistry {
     access_control: AccessControl,
     resolvers: OrganizationResolvers,
+    pages: OrganizationPages,
     invitation_url_builder: Option<InvitationUrlBuilder>,
     user_id_resolver: Option<RequestUserIdResolver>,
 }
@@ -93,6 +96,7 @@ impl std::fmt::Debug for OrganizationRegistry {
         f.debug_struct("OrganizationRegistry")
             .field("access_control", &self.access_control)
             .field("resolvers", &self.resolvers)
+            .field("pages", &self.pages)
             .field(
                 "invitation_url_builder",
                 &self.invitation_url_builder.is_some(),
@@ -183,7 +187,53 @@ impl OrganizationRegistry {
         resolver(request).await
     }
 
+    /// Discovers handlers marked with [`#[laravel_rust_organization::page(..)]`](crate::page) in
+    /// `crate_name`.
+    ///
+    /// [`OrganizationServiceProvider`](crate::OrganizationServiceProvider) automatically discovers
+    /// the application's `"app"` crate, so standard Laravel for Rust apps need no extra setup.
+    /// Call `discover(env!("CARGO_CRATE_NAME"))` if your marked handlers live in another crate
+    /// (such as a workspace package or integration test). Calling `discover` twice for the same
+    /// crate has no effect.
+    ///
+    /// ```no_run
+    /// # use laravel::Application;
+    /// # use laravel_rust_organization::RegistersOrganizations;
+    /// Application::configure().with_services(|app| {
+    ///     app.organizations().discover(env!("CARGO_CRATE_NAME"));
+    /// });
+    /// ```
+    pub fn discover(&mut self, crate_name: &str) -> &mut Self {
+        if self.pages.discovered_crates.insert(crate_name.to_owned()) {
+            for page in inventory::iter::<__Page>
+                .into_iter()
+                .filter(|page| page.crate_name == crate_name)
+            {
+                (page.register)(self);
+            }
+        }
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn __page<H, T>(&mut self, kind: __PageKind, handler: H, location: &'static str)
+    where
+        H: RouteHandler<T> + Copy + Send + Sync + 'static,
+    {
+        self.pages.mark(kind, handler, location);
+    }
+
+    pub(crate) fn validate_pages_on_boot(&self) -> laravel::Result<()> {
+        self.pages.validate_on_boot()
+    }
+
     /// Registers a custom URL builder for invitations (`(org, invitation, token) -> url`).
+    ///
+    /// Prefer marking your invitation acceptance route handler with
+    /// [`#[laravel_rust_organization::page(accept_invitation)]`](crate::page) for standard
+    /// Laravel for Rust routes. Use `invitation_url(...)` when you need a custom URL shape
+    /// (for example, an external SPA URL or embedding `org.slug` / `invitation.id`). When set,
+    /// `invitation_url(...)` takes precedence over a marked page.
     ///
     /// Used both for the default [`OrganizationInvitationEmail`](crate::OrganizationInvitationEmail)
     /// and passed on the [`InvitationCreated`](crate::events::InvitationCreated) event.
@@ -195,17 +245,36 @@ impl OrganizationRegistry {
         self
     }
 
-    /// Builds an invitation acceptance URL using the registered [`Self::invitation_url`] callback,
-    /// if configured.
+    /// Resolves an invitation acceptance URL using [`Self::invitation_url`] if configured, falling
+    /// back to the handler marked [`#[laravel_rust_organization::page(accept_invitation)]`](crate::page).
+    pub(crate) fn resolve_invitation_url(
+        &self,
+        org: &Organization,
+        invitation: &Invitation,
+        token: &str,
+    ) -> laravel::Result<Option<String>> {
+        if let Some(builder) = &self.invitation_url_builder {
+            return Ok(Some(builder(org, invitation, token)));
+        }
+
+        if let Some(page) = &self.pages.accept_invitation {
+            return Ok(Some((page.build_url)(token)?));
+        }
+
+        Ok(None)
+    }
+
+    /// Builds an invitation acceptance URL using [`Self::invitation_url`] or the handler marked
+    /// [`#[laravel_rust_organization::page(accept_invitation)]`](crate::page), if configured.
     pub fn build_invitation_url(
         &self,
         org: &Organization,
         invitation: &Invitation,
         token: &str,
     ) -> Option<String> {
-        self.invitation_url_builder
-            .as_ref()
-            .map(|builder| builder(org, invitation, token))
+        self.resolve_invitation_url(org, invitation, token)
+            .ok()
+            .flatten()
     }
 
     // ---- Dynamic limit resolvers ----

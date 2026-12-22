@@ -2072,12 +2072,23 @@ dependencies = [
 name = "laravel-rust-organization"
 version = "0.6.0"
 dependencies = [
+ "inventory",
  "laravel-rust",
+ "laravel-rust-organization-macros",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "laravel-rust-organization-macros"
+version = "0.5.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

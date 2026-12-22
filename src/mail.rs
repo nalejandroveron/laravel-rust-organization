@@ -24,7 +24,9 @@ pub struct OrganizationInvitationEmail {
     pub inviter_name: Option<String>,
     /// Plaintext invitation acceptance secret (never stored in the database).
     pub token: String,
-    /// Acceptance URL built by `OrganizationRegistry::invitation_url(...)` (if configured).
+    /// Acceptance URL generated from the handler marked
+    /// `#[laravel_rust_organization::page(accept_invitation)]` or overridden via
+    /// `OrganizationRegistry::invitation_url(...)` (if configured).
     pub url: Option<String>,
     pub expires_in_hours: u64,
 }

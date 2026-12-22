@@ -50,16 +50,23 @@ async fn invite_mail_token_and_unregistered_signup_accept_flow() -> laravel::Res
         let queued = mailer.queued::<OrganizationInvitationEmail>();
         assert_eq!(queued.len(), 1);
         assert_eq!(queued[0].mailable().token, created.token);
-        assert_eq!(
-            queued[0].mailable().url.as_deref(),
-            Some(
-                format!(
-                    "https://app.test/orgs/invite-org/accept?token={}",
-                    created.token
-                )
-                .as_str()
-            )
+        let expected_url = format!(
+            "https://app.test/orgs/invite-org/accept?token={}",
+            created.token
         );
+        assert_eq!(queued[0].mailable().url.as_deref(), Some(expected_url.as_str()));
+
+        let rendered = mail::render(queued[0].mailable().clone())?;
+        let html = rendered.html().expect("invitation email should render HTML");
+        let text = rendered.text().expect("invitation email should render plain text");
+        assert!(html.contains("<h1>You&#x27;ve been invited to join Invite Org</h1>") || html.contains("<h1>You've been invited to join Invite Org</h1>"), "{html}");
+        assert!(html.contains("<strong>Owner</strong> invited you to join <strong>Invite Org</strong> as <code>admin</code>."), "{html}");
+        assert!(html.contains(&format!(r#"href="{expected_url}""#)), "{html}");
+        assert!(html.contains("Accept invitation"), "{html}");
+        assert!(html.contains("class=\"subcopy\""), "{html}");
+        assert!(!html.contains("# You've") && !html.contains("**Owner**"), "{html}");
+        assert!(text.contains(&format!("Accept invitation: {expected_url}")), "{text}");
+        assert!(text.contains("48 hours"), "{text}");
 
         // Now the invited person signs up (email NOT verified yet).
         let newcomer = common::create_unverified_user("Newcomer", "newuser@example.com").await?;
@@ -456,4 +463,39 @@ async fn expired_invitations_do_not_count_against_invitation_limit() -> laravel:
         Ok(())
     })
     .await
+}
+
+#[laravel::test(app = common::create_app)]
+async fn default_invitation_email_renders_without_url_or_inviter_name() -> laravel::Result<()> {
+    let email = OrganizationInvitationEmail {
+        invitation_id: laravel::str::uuid(),
+        organization_id: laravel::str::uuid(),
+        organization_name: "Solo Corp".to_owned(),
+        organization_slug: "solo-corp".to_owned(),
+        email: "invitee@example.com".to_owned(),
+        role: "member".to_owned(),
+        inviter_email: "owner@example.com".to_owned(),
+        inviter_name: None,
+        token: "tok-no-url".to_owned(),
+        url: None,
+        expires_in_hours: 1,
+    };
+
+    let rendered = mail::render(email)?;
+    let html = rendered.html().expect("HTML body");
+    let text = rendered.text().expect("plain text body");
+
+    assert!(
+        html.contains(
+            "You have been invited to join <strong>Solo Corp</strong> as <code>member</code>."
+        ),
+        "{html}"
+    );
+    assert!(html.contains("expires in 1 hour."), "{html}");
+    assert!(!html.contains("Accept invitation"), "{html}");
+    assert!(!html.contains("class=\"subcopy\""), "{html}");
+    assert!(text.contains("expires in 1 hour."), "{text}");
+    assert!(!text.contains("Accept invitation"), "{text}");
+
+    Ok(())
 }

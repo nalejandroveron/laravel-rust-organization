@@ -250,7 +250,7 @@ impl InvitationManager {
                 })
                 .await?;
 
-                let url = registry.build_invitation_url(&org, &created, &plaintext_token);
+                let url = registry.resolve_invitation_url(&org, &created, &plaintext_token)?;
 
                 event::dispatch(InvitationCreated {
                     organization: org.clone(),

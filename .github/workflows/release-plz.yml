@@ -50,8 +50,36 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run release-plz
+        id: release-plz
         uses: release-plz/action@v0.5
         with:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update README install version in release PR
+        if: steps.release-plz.outputs.prs_created == 'true'
+        env:
+          PR: ${{ steps.release-plz.outputs.pr }}
+        run: |
+          set -euo pipefail
+          head_branch=$(jq -r '.head_branch // empty' <<< "$PR")
+          version=$(jq -r '.releases[]? | select(.package_name == "laravel-rust-organization") | .version' <<< "$PR")
+
+          if [[ -z "$head_branch" || -z "$version" ]]; then
+            echo "No release PR update needed for laravel-rust-organization."
+            exit 0
+          fi
+
+          git fetch origin "$head_branch"
+          git checkout -fB "$head_branch" "origin/$head_branch"
+
+          sed -i -E "s|^(laravel-rust-organization = \")[^\"]+(\")\$|\1${version}\2|" README.md
+
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "docs: update README.md install version to ${version}"
+            git push origin "$head_branch"
+          fi

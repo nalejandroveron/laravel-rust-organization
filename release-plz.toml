@@ -1,9 +1,12 @@
 [workspace]
-# Pass a laravel-rust database driver feature when release-plz runs `cargo publish`
-# so Cargo's pre-publish build verification compiles cleanly in isolation.
-publish_features = ["database-sqlite"]
 # Disabled because `cargo-semver-checks` builds with default features (no DB driver).
 semver_check = false
 git_release_enable = true
 git_tag_enable = true
 pr_labels = ["release"]
+
+[[package]]
+name = "laravel-rust-organization"
+# Pass a laravel-rust database driver feature when release-plz runs `cargo publish`
+# so Cargo's pre-publish build verification compiles cleanly in isolation.
+publish_features = ["database-sqlite"]

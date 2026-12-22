@@ -1,0 +1,19 @@
+[package]
+name = "laravel-rust-organization-macros"
+version = "0.5.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Procedural macros for laravel-rust-organization."
+license = "MIT"
+repository = "https://github.com/nalejandroveron/laravel-rust-organization"
+documentation = "https://docs.rs/laravel-rust-organization"
+keywords = ["laravel", "organization", "multi-tenant", "macros"]
+categories = ["web-programming"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", default-features = false, features = ["full", "parsing", "printing", "proc-macro"] }
