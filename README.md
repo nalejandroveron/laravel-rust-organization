@@ -1,6 +1,6 @@
 # `laravel-rust-organization`
 
-Headless organizations, memberships, teams, invitations, feature flags, and policy-driven RBAC for **Laravel for Rust** (`laravel-rust` 0.4).
+Headless organizations, memberships, teams, invitations, feature flags, and policy-driven RBAC for **Laravel for Rust** (`laravel-rust` 0.5).
 
 ## Installation
 

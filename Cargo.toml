@@ -35,7 +35,7 @@ database-mysql = ["laravel-rust/database-mysql"]
 
 [dependencies]
 inventory = "0.3"
-laravel-rust = { version = "0.4", default-features = false, features = ["database"] }
+laravel-rust = { version = "0.5", default-features = false, features = ["database"] }
 laravel-rust-organization-macros = { version = "0.5.0", path = "macros" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -43,5 +43,5 @@ sha2 = "0.11"
 thiserror = "2"
 
 [dev-dependencies]
-laravel-rust = { version = "0.4", default-features = false, features = ["database-sqlite", "minijinja"] }
+laravel-rust = { version = "0.5", default-features = false, features = ["database-sqlite", "minijinja"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
