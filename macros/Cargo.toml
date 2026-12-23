@@ -1,12 +1,12 @@
 [package]
 name = "laravel-rust-organization-macros"
-version = "0.5.1"
-edition = "2024"
-rust-version = "1.99"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
 description = "Procedural macros for laravel-rust-organization."
-license = "MIT"
-repository = "https://github.com/nalejandroveron/laravel-rust-organization"
-documentation = "https://docs.rs/laravel-rust-organization"
+license.workspace = true
+repository.workspace = true
+documentation.workspace = true
 keywords = ["laravel", "organization", "multi-tenant", "macros"]
 categories = ["web-programming"]
 

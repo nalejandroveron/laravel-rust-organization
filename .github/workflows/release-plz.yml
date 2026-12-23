@@ -35,6 +35,7 @@ jobs:
 
   release-plz-pr:
     name: Release-plz PR
+    needs: release-plz-release
     runs-on: ubuntu-latest
     if: ${{ github.repository_owner == 'nalejandroveron' }}
     permissions:
