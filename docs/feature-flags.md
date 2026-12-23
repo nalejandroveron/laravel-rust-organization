@@ -24,15 +24,15 @@ pub fn org_beta_editor(_org: &Organization) -> bool {
 }
 ```
 
-## Protecting Routes with Feature Middleware
+## Protecting Routes with Feature Middleware & Handler Attributes
 
-| Middleware | Scope |
-| --- | --- |
-| `RequireOrganizationFeature::new(flag)` | Requires `flag` to be active on the active `Organization`. |
-| `RequireTeamFeature::new(flag)` | Requires `flag` to be active on the active `Team`. |
-| `RequireTeamOrOrganizationFeature::new(team_flag, org_flag)` | Passes when `team_flag` is active on the active `Team` **or** `org_flag` is active on the active `Organization`. |
+| Middleware | Handler Attribute | Scope |
+| --- | --- | --- |
+| `RequireOrganizationFeature::new(flag)` | `#[laravel_rust_organization::require_organization_feature(flag)]` | Requires `flag` to be active on the active `Organization`. |
+| `RequireTeamFeature::new(flag)` | `#[laravel_rust_organization::require_team_feature(flag)]` | Requires `flag` to be active on the active `Team`. |
+| `RequireTeamOrOrganizationFeature::new(team_flag, org_flag)` | `#[laravel_rust_organization::require_team_or_organization_feature(team_flag, org_flag)]` | Passes when `team_flag` is active on the active `Team` **or** `org_flag` is active on the active `Organization`. |
 
-When a required feature is inactive, the middleware fails with `OrganizationError::FeatureInactive` (`403`).
+When a required feature is inactive, the middleware or handler attribute fails with `OrganizationError::FeatureInactive` (`403`).
 
 ```rust
 use laravel_rust_organization::{
@@ -53,6 +53,27 @@ route
         team_beta_editor,
         org_beta_editor,
     ));
+```
+
+Or annotate handlers directly (stackable with `#[require_role::*]` and `#[require_permission::*]`):
+
+```rust
+use laravel_rust_organization::{ActiveOrganization, ActiveTeam};
+
+#[laravel_rust_organization::require_organization_feature(ai_assistant)]
+pub async fn ai_handler(org: ActiveOrganization) -> String {
+    format!("AI enabled for {}", org.slug)
+}
+
+#[laravel_rust_organization::require_team_feature(team_beta_editor)]
+pub async fn team_beta_handler(team: ActiveTeam) -> String {
+    format!("Beta enabled for {}", team.name)
+}
+
+#[laravel_rust_organization::require_team_or_organization_feature(team_beta_editor, org_beta_editor)]
+pub async fn editor_handler() -> &'static str {
+    "enabled"
+}
 ```
 
 ## Direct Checks in Handlers

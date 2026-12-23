@@ -28,6 +28,10 @@ pub use context::{
     RequestOrganizationExt,
 };
 pub use errors::OrganizationError;
+#[doc(hidden)]
+pub use features::{
+    __check_organization_feature, __check_team_feature, __check_team_or_organization_feature,
+};
 pub use features::{
     RequireOrganizationFeature, RequireTeamFeature, RequireTeamOrOrganizationFeature,
 };
@@ -59,10 +63,82 @@ pub use lang::PublishTranslations;
 /// }
 /// ```
 pub use laravel_rust_organization_macros::page;
+/// Handler attribute macro mirroring [`RequireActiveOrganization`].
+///
+/// Resolves and requires an authenticated user and active [`OrganizationContext`] before the
+/// handler's extractors and body run.
+pub use laravel_rust_organization_macros::require_active_organization;
+/// Handler attribute macro mirroring [`RequireOrganizationFeature::new`].
+///
+/// Requires the given [`Organization`]-scoped `#[flag]` to be active on the active organization.
+pub use laravel_rust_organization_macros::require_organization_feature;
+/// Handler attribute macro mirroring [`RequireTeamFeature::new`].
+///
+/// Requires the given [`Team`]-scoped `#[flag]` to be active on the active team.
+pub use laravel_rust_organization_macros::require_team_feature;
+/// Handler attribute macro mirroring [`RequireTeamOrOrganizationFeature::new`].
+///
+/// Passes when the [`Team`]-scoped `#[flag]` is active on the active team, falling back to the
+/// [`Organization`]-scoped `#[flag]` on the active organization.
+pub use laravel_rust_organization_macros::require_team_or_organization_feature;
+/// Handler attribute macro mirroring [`ResolveOrganization`].
+///
+/// Resolves the active [`OrganizationContext`] into request extensions if present, allowing
+/// `Option<OrganizationContext>` / `Option<ActiveOrganization>` extraction without route
+/// middleware.
+pub use laravel_rust_organization_macros::resolve_organization;
 pub use mail::{OrganizationInvitationEmail, generate_invitation_token, hash_invitation_token};
+#[doc(hidden)]
+pub use middleware::{
+    __Guard, __GuardFuture, __Parts, __RequestGuard, __RequireActiveOrganizationGuard,
+    __ResolveOrganizationGuard, __check_permission_all, __check_permission_one, __check_role_any,
+    __check_role_one,
+};
 pub use middleware::{
     RequireActiveOrganization, RequirePermission, RequireRole, ResolveOrganization,
 };
+
+/// Handler attribute macros mirroring [`RequireRole::one`] and [`RequireRole::any`].
+///
+/// ```no_run
+/// # use laravel_rust_organization::ActiveOrganization;
+/// #[laravel_rust_organization::require_role::any(["owner", "billing"])]
+/// pub async fn show_billing(org: ActiveOrganization) -> String {
+///     org.slug.clone()
+/// }
+/// ```
+pub mod require_role {
+    /// Requires the active organization member to hold a single role (mirrors
+    /// [`RequireRole::one`](crate::RequireRole::one)).
+    pub use laravel_rust_organization_macros::require_role_one as one;
+
+    /// Requires the active organization member to hold at least one of the listed roles (mirrors
+    /// [`RequireRole::any`](crate::RequireRole::any)).
+    pub use laravel_rust_organization_macros::require_role_any as any;
+}
+
+/// Handler attribute macros mirroring [`RequirePermission::one`] and [`RequirePermission::all`].
+///
+/// ```no_run
+/// # use laravel_rust_organization::ActiveOrganization;
+/// #[laravel_rust_organization::require_permission::one("project", "create")]
+/// pub async fn create_project(org: ActiveOrganization) -> String {
+///     org.slug.clone()
+/// }
+/// ```
+pub mod require_permission {
+    /// Requires the active organization member to hold a single `(resource, action)` permission
+    /// (mirrors [`RequirePermission::one`](crate::RequirePermission::one)).
+    pub use laravel_rust_organization_macros::require_permission_one as one;
+
+    /// Requires the active organization member to satisfy every declared permission (mirrors
+    /// [`RequirePermission::all`](crate::RequirePermission::all)).
+    ///
+    /// Accepts either declarative `(resource, actions)` entries (such as
+    /// `[("project", ["create", "update"]), ("team", "read")]`) or any expression implementing
+    /// `Into<PermissionMap>` (such as `PermissionRequest::new().allow(..)`).
+    pub use laravel_rust_organization_macros::require_permission_all as all;
+}
 pub use models::{
     Invitation, InvitationFactory, InvitationStatus, Member, MemberFactory, Organization,
     OrganizationFactory, OrganizationRole, OrganizationRoleFactory, PermissionMap, Team,

@@ -21,7 +21,7 @@ All route middleware types are non-generic in `User` (because `OrganizationServi
 | `ResolveOrganization` | Resolves active organization/team if present; passes through when absent (extract `Option<OrganizationContext>`). |
 | `RequireActiveOrganization` | Resolves and requires an active organization, returning `NoActiveOrganization` (`403`) if none is selected. |
 | `RequireRole` | Requires an active organization and verifies the member holds a matching role (`RequireRole::one(...)` / `RequireRole::any(...)`). |
-| `RequirePermission` | Requires an active organization and verifies static + dynamic RBAC permissions (`RequirePermission::one(...)` / `RequirePermission::new(...)`). |
+| `RequirePermission` | Requires an active organization and verifies static + dynamic RBAC permissions (`RequirePermission::one(...)` / `RequirePermission::all(...)`). |
 
 ```rust
 use laravel::auth::Authenticate;
@@ -86,6 +86,54 @@ pub async fn switch_org(
     Ok(Json(serde_json::json!({ "active": org.map(|o| o.slug) })))
 }
 ```
+
+## Handler Attribute Macros
+
+Every middleware also has a handler attribute macro so you can co-locate tenant, role, and permission guards directly on async route handlers:
+
+| Middleware | Handler Attribute |
+| --- | --- |
+| `ResolveOrganization` | `#[laravel_rust_organization::resolve_organization]` |
+| `RequireActiveOrganization` | `#[laravel_rust_organization::require_active_organization]` |
+| `RequireRole::one("owner")` | `#[laravel_rust_organization::require_role::one("owner")]` |
+| `RequireRole::any(["owner", "billing"])` | `#[laravel_rust_organization::require_role::any(["owner", "billing"])]` |
+| `RequirePermission::one("project", "create")` | `#[laravel_rust_organization::require_permission::one("project", "create")]` |
+| `RequirePermission::all(...)` | `#[laravel_rust_organization::require_permission::all([("project", ["create", "update"])])]` |
+
+```rust
+use laravel::prelude::*;
+use laravel_rust_organization::{ActiveMember, ActiveOrganization, OrganizationContext};
+
+#[laravel_rust_organization::resolve_organization]
+pub async fn dashboard(ctx: Option<OrganizationContext>) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "organization": ctx.map(|c| c.organization.slug),
+    }))
+}
+
+#[laravel_rust_organization::require_role::any(["owner", "billing"])]
+pub async fn show_billing(org: ActiveOrganization) -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "organization": org.slug }))
+}
+
+#[laravel_rust_organization::require_permission::one("project", "create")]
+pub async fn create_project(
+    org: ActiveOrganization,
+    member: ActiveMember,
+    Json(payload): Json<serde_json::Value>,
+) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "organization": org.slug,
+        "role": member.role,
+        "payload": payload,
+    }))
+}
+```
+
+- Guards run left-to-right **before** the handler's extractors and body parsing, automatically resolving `OrganizationContext` if route middleware did not already run (and reusing it with no extra queries if it did).
+- Multiple attributes can be stacked on the same handler and execute top-to-bottom.
+- `#[require_permission::all(...)]` accepts declarative `(resource, actions)` lists (`[("project", ["create", "update"]), ("team", "read")]`) as well as any expression implementing `Into<PermissionMap>` (such as `PermissionRequest::new().allow(...)`).
+- Use route `.middleware(...)` when protecting an entire route group, when earlier middleware (such as Inertia `share`) needs `request.organization_context()`, or when you need `route:list` / `.without_middleware::<...>()` visibility.
 
 ## Session Switching & Auto-Selection
 

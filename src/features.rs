@@ -1,8 +1,9 @@
+use laravel::axum::http::request::Parts;
 use laravel::feature::{Feature, HasFeatures};
 use laravel::http::{Middleware, Next, Request, Response};
 
 use crate::errors::OrganizationError;
-use crate::middleware::ensure_active_organization;
+use crate::middleware::{PartsRequest, ensure_active_organization};
 use crate::models::{Organization, Team};
 
 /// Route middleware requiring an [`Organization`]-scoped [`laravel::feature::flag`] to be active
@@ -41,12 +42,7 @@ impl<F: Feature<Scope = Organization>> RequireOrganizationFeature<F> {
 
 impl<F: Feature<Scope = Organization>> Middleware for RequireOrganizationFeature<F> {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
-        let context = ensure_active_organization(&mut request).await?;
-
-        if !context.organization.features().active(self.feature).await? {
-            return Err(OrganizationError::FeatureInactive(F::NAME.to_owned()).into());
-        }
-
+        check_organization_feature(&mut request, self.feature).await?;
         Ok(next.run(request).await)
     }
 }
@@ -71,15 +67,7 @@ impl<F: Feature<Scope = Team>> RequireTeamFeature<F> {
 
 impl<F: Feature<Scope = Team>> Middleware for RequireTeamFeature<F> {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
-        let context = ensure_active_organization(&mut request).await?;
-        let Some(team) = context.team.as_ref() else {
-            return Err(OrganizationError::TeamNotFound.into());
-        };
-
-        if !team.features().active(self.feature).await? {
-            return Err(OrganizationError::FeatureInactive(F::NAME.to_owned()).into());
-        }
-
+        check_team_feature(&mut request, self.feature).await?;
         Ok(next.run(request).await)
     }
 }
@@ -120,15 +108,92 @@ impl<TF: Feature<Scope = Team>, OF: Feature<Scope = Organization>> Middleware
     for RequireTeamOrOrganizationFeature<TF, OF>
 {
     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
-        let context = ensure_active_organization(&mut request).await?;
-
-        if !context
-            .feature_active_with_fallback(self.team_feature, self.org_feature)
-            .await?
-        {
-            return Err(OrganizationError::FeatureInactive(OF::NAME.to_owned()).into());
-        }
-
+        check_team_or_organization_feature(&mut request, self.team_feature, self.org_feature)
+            .await?;
         Ok(next.run(request).await)
     }
+}
+
+async fn check_organization_feature<F: Feature<Scope = Organization>>(
+    request: &mut Request,
+    feature: F,
+) -> laravel::Result<()> {
+    let context = ensure_active_organization(request).await?;
+
+    if !context.organization.features().active(feature).await? {
+        return Err(OrganizationError::FeatureInactive(F::NAME.to_owned()).into());
+    }
+
+    Ok(())
+}
+
+async fn check_team_feature<F: Feature<Scope = Team>>(
+    request: &mut Request,
+    feature: F,
+) -> laravel::Result<()> {
+    let context = ensure_active_organization(request).await?;
+    let Some(team) = context.team.as_ref() else {
+        return Err(OrganizationError::TeamNotFound.into());
+    };
+
+    if !team.features().active(feature).await? {
+        return Err(OrganizationError::FeatureInactive(F::NAME.to_owned()).into());
+    }
+
+    Ok(())
+}
+
+async fn check_team_or_organization_feature<
+    TF: Feature<Scope = Team>,
+    OF: Feature<Scope = Organization>,
+>(
+    request: &mut Request,
+    team_feature: TF,
+    org_feature: OF,
+) -> laravel::Result<()> {
+    let context = ensure_active_organization(request).await?;
+
+    if !context
+        .feature_active_with_fallback(team_feature, org_feature)
+        .await?
+    {
+        return Err(OrganizationError::FeatureInactive(OF::NAME.to_owned()).into());
+    }
+
+    Ok(())
+}
+
+/// Internal helper invoked by `#[laravel_rust_organization::require_organization_feature(..)]`.
+#[doc(hidden)]
+pub async fn __check_organization_feature<F: Feature<Scope = Organization>>(
+    parts: &mut Parts,
+    feature: F,
+) -> laravel::Result<()> {
+    let mut req = PartsRequest::new(parts);
+    check_organization_feature(req.request_mut(), feature).await
+}
+
+/// Internal helper invoked by `#[laravel_rust_organization::require_team_feature(..)]`.
+#[doc(hidden)]
+pub async fn __check_team_feature<F: Feature<Scope = Team>>(
+    parts: &mut Parts,
+    feature: F,
+) -> laravel::Result<()> {
+    let mut req = PartsRequest::new(parts);
+    check_team_feature(req.request_mut(), feature).await
+}
+
+/// Internal helper invoked by
+/// `#[laravel_rust_organization::require_team_or_organization_feature(..)]`.
+#[doc(hidden)]
+pub async fn __check_team_or_organization_feature<
+    TF: Feature<Scope = Team>,
+    OF: Feature<Scope = Organization>,
+>(
+    parts: &mut Parts,
+    team_feature: TF,
+    org_feature: OF,
+) -> laravel::Result<()> {
+    let mut req = PartsRequest::new(parts);
+    check_team_or_organization_feature(req.request_mut(), team_feature, org_feature).await
 }
