@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.2](https://github.com/nalejandroveron/laravel-rust-organization/compare/laravel-rust-organization-v0.7.1...laravel-rust-organization-v0.7.2) - 2026-12-23
+
+### Other
+
+- standardize CI, templates, and workspace lints
+- standardize workspace layout under crates/
+
 ## [0.7.1](https://github.com/nalejandroveron/laravel-rust-organization/compare/laravel-rust-organization-v0.7.0...laravel-rust-organization-v0.7.1) - 2026-12-23
 
 ### Other
