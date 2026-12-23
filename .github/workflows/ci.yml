@@ -64,12 +64,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Verify crate archive contents
         run: |
-          cargo package --list > package-files.txt
+          cargo package -p laravel-rust-organization --list > package-files.txt
           cat package-files.txt
           grep -q "database/migrations/" package-files.txt
           grep -q "lang/es.json" package-files.txt
           grep -q "resources/views/mail/invitation.html" package-files.txt
           grep -q "LICENSE" package-files.txt
           grep -q "README.md" package-files.txt
+          cargo package -p laravel-rust-organization-macros --list > macros-package-files.txt
+          cat macros-package-files.txt
+          grep -q "LICENSE" macros-package-files.txt
+          grep -q "README.md" macros-package-files.txt
       - name: Verify packaged crates build in isolation
         run: cargo package --workspace --features laravel-rust-organization/database-sqlite
