@@ -17,6 +17,7 @@ categories = ["web-programming", "authentication"]
 include = [
     "src/**",
     "database/migrations/**",
+    "docs/**",
     "lang/**",
     "resources/views/**",
     "build.rs",
