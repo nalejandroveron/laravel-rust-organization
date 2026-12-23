@@ -358,6 +358,7 @@ impl OrganizationRegistry {
 /// Extension trait adding `.organizations()` to Laravel's [`Registrar`] for configuring
 /// `laravel-rust-organization` inside `ServiceProvider::register` or `Application::with_services`.
 pub trait RegistersOrganizations {
+    /// Returns a mutable reference to the application's [`OrganizationRegistry`].
     fn organizations(&mut self) -> &mut OrganizationRegistry;
 }
 

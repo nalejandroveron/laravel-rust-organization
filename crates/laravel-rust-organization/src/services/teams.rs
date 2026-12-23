@@ -20,6 +20,7 @@ use crate::user::{OrganizationUser, UserId};
 pub struct TeamManager;
 
 impl TeamManager {
+    /// Creates a new [`TeamManager`] instance.
     pub fn new() -> Self {
         Self
     }

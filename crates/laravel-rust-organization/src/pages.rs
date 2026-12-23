@@ -49,7 +49,7 @@ impl std::fmt::Debug for RegisteredPage {
         f.debug_struct("RegisteredPage")
             .field("handler_name", &self.handler_name)
             .field("location", &self.location)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 

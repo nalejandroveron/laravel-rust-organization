@@ -14,13 +14,18 @@ use crate::user::{OrganizationUser, UserId};
 /// Input payload for [`OrganizationManager::create`] and [`OrganizationManager::create_for_user_id`].
 #[derive(Clone, Debug)]
 pub struct CreateOrganizationInput {
+    /// Human-readable display name for the organization.
     pub name: String,
+    /// Unique URL-safe slug for the organization.
     pub slug: String,
+    /// Optional logo URL.
     pub logo: Option<String>,
+    /// Optional arbitrary JSON metadata.
     pub metadata: Option<serde_json::Value>,
 }
 
 impl CreateOrganizationInput {
+    /// Creates a new organization input with explicit `name` and `slug`.
     pub fn new(name: impl Into<String>, slug: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -38,11 +43,13 @@ impl CreateOrganizationInput {
         Self::new(name, slug)
     }
 
+    /// Sets the organization's logo URL.
     pub fn logo(mut self, logo: impl Into<String>) -> Self {
         self.logo = Some(logo.into());
         self
     }
 
+    /// Sets arbitrary JSON metadata on the organization.
     pub fn metadata(mut self, metadata: serde_json::Value) -> Self {
         self.metadata = Some(metadata);
         self
@@ -52,7 +59,9 @@ impl CreateOrganizationInput {
 /// Input payload for [`OrganizationManager::update`].
 #[derive(Clone, Debug, Default)]
 pub struct UpdateOrganizationInput {
+    /// Replacement organization name, or `None` to leave unchanged.
     pub name: Option<String>,
+    /// Replacement organization slug, or `None` to leave unchanged.
     pub slug: Option<String>,
     /// `Some(Some(url))` sets logo, `Some(None)` clears logo, `None` leaves unchanged.
     pub logo: Option<Option<String>>,
@@ -61,25 +70,30 @@ pub struct UpdateOrganizationInput {
 }
 
 impl UpdateOrganizationInput {
+    /// Creates an empty [`UpdateOrganizationInput`] that leaves all fields unchanged.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Updates the organization's display name.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
         self
     }
 
+    /// Updates the organization's slug.
     pub fn slug(mut self, slug: impl Into<String>) -> Self {
         self.slug = Some(slug.into());
         self
     }
 
+    /// Sets (`Some(url)`) or clears (`None`) the organization's logo URL.
     pub fn logo(mut self, logo: Option<String>) -> Self {
         self.logo = Some(logo);
         self
     }
 
+    /// Sets (`Some(value)`) or clears (`None`) the organization's metadata.
     pub fn metadata(mut self, metadata: Option<serde_json::Value>) -> Self {
         self.metadata = Some(metadata);
         self
@@ -89,7 +103,9 @@ impl UpdateOrganizationInput {
 /// Identifies an [`Organization`] by either its [`Uuid`] primary key or its unique `slug`.
 #[derive(Clone, Debug)]
 pub enum OrganizationIdentifier {
+    /// Identify an organization by its primary key UUID.
     Id(Uuid),
+    /// Identify an organization by its unique slug.
     Slug(String),
 }
 
@@ -116,6 +132,7 @@ impl From<String> for OrganizationIdentifier {
 pub struct OrganizationManager;
 
 impl OrganizationManager {
+    /// Creates a new [`OrganizationManager`] instance.
     pub fn new() -> Self {
         Self
     }
@@ -284,8 +301,7 @@ impl OrganizationManager {
 
         let next_name = input
             .name
-            .map(|n| n.trim().to_owned())
-            .unwrap_or_else(|| org.name.clone());
+            .map_or_else(|| org.name.clone(), |n| n.trim().to_owned());
 
         let next_slug = match input.slug {
             Some(candidate) => {

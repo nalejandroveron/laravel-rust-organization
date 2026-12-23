@@ -85,6 +85,7 @@ pub struct PublishTranslations {
 
 #[laravel::console::command]
 impl PublishTranslations {
+    #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
         let directory = laravel::config().app.base_path.join("lang");
         let file = file_for(&self.locale, &directory)

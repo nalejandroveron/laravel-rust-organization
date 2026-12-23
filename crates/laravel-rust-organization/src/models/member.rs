@@ -11,14 +11,20 @@ use crate::user::UserId;
 /// Links a user to an [`Organization`] with one or more comma-separated roles.
 #[model]
 pub struct Member {
+    /// Unique identifier for the membership record.
     pub id: Uuid,
+    /// Organization this membership belongs to.
     pub organization_id: Uuid,
+    /// Identifier of the user who holds this membership.
     pub user_id: UserId,
     /// Comma-separated role names (matching Better Auth's multi-role representation, e.g. `"admin,billing"`).
     pub role: String,
+    /// Timestamp when the membership was created.
     pub created_at: Timestamp,
+    /// Timestamp when the membership was last updated.
     pub updated_at: Timestamp,
 
+    /// Parent [`Organization`] relation.
     #[belongs_to]
     pub organization: BelongsTo<Organization>,
 }
@@ -90,6 +96,7 @@ impl Member {
     }
 }
 
+/// Model factory for generating [`Member`] test records.
 #[factory(Member)]
 pub struct MemberFactory;
 
@@ -174,8 +181,8 @@ mod tests {
             parse_roles(" admin , billing ,, ,member "),
             vec!["admin", "billing", "member"]
         );
-        assert!(parse_roles("").is_empty());
-        assert!(parse_roles(" , , ").is_empty());
+        assert_eq!(parse_roles(""), [] as [&str; 0]);
+        assert_eq!(parse_roles(" , , "), [] as [&str; 0]);
     }
 
     #[test]

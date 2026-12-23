@@ -19,12 +19,16 @@ use crate::user::{OrganizationUser, UserId};
 /// Input payload for [`MemberManager::add_member`].
 #[derive(Clone, Debug)]
 pub struct AddMemberInput {
+    /// Identifier of the user to add to the organization.
     pub user_id: UserId,
+    /// Role names to assign to the new member.
     pub roles: Vec<String>,
+    /// Optional team ID to also enroll the member into.
     pub team_id: Option<Uuid>,
 }
 
 impl AddMemberInput {
+    /// Creates an [`AddMemberInput`] with a single initial `role`.
     pub fn new(user_id: impl Into<UserId>, role: impl Into<String>) -> Self {
         Self {
             user_id: user_id.into(),
@@ -33,6 +37,7 @@ impl AddMemberInput {
         }
     }
 
+    /// Replaces the role list with `roles`.
     pub fn roles<I, S>(mut self, roles: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -42,6 +47,7 @@ impl AddMemberInput {
         self
     }
 
+    /// Also adds the new member to `team_id` (when teams are enabled).
     pub fn team_id(mut self, team_id: Uuid) -> Self {
         self.team_id = Some(team_id);
         self
@@ -51,7 +57,9 @@ impl AddMemberInput {
 /// Identifies a target member for removal (by `member.id` or `member.user_id`).
 #[derive(Clone, Debug)]
 pub enum MemberIdentifier {
+    /// Identify a member by their [`Member::id`] primary key.
     MemberId(Uuid),
+    /// Identify a member by their [`UserId`].
     UserId(UserId),
 }
 
@@ -72,6 +80,7 @@ impl From<UserId> for MemberIdentifier {
 pub struct MemberManager;
 
 impl MemberManager {
+    /// Creates a new [`MemberManager`] instance.
     pub fn new() -> Self {
         Self
     }

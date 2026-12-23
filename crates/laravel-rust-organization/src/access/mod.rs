@@ -17,9 +17,11 @@ use crate::policies::{OrganizationAction, authorize_member_action};
 use crate::registry::OrganizationRegistry;
 use crate::user::OrganizationUser;
 
-/// Built-in static role names matching Better Auth's organization defaults.
+/// Built-in static owner role name (`"owner"`).
 pub const ROLE_OWNER: &str = "owner";
+/// Built-in static admin role name (`"admin"`).
 pub const ROLE_ADMIN: &str = "admin";
+/// Built-in static member role name (`"member"`).
 pub const ROLE_MEMBER: &str = "member";
 
 /// Ergonomic builder for constructing a [`PermissionMap`] (e.g. for role definitions or permission checks).
@@ -355,7 +357,9 @@ pub async fn validate_roles_exist(
 /// Selector for retrieving, updating, or deleting a dynamic [`OrganizationRole`].
 #[derive(Clone, Debug)]
 pub enum RoleIdentifier {
+    /// Identify a dynamic role by its primary key UUID.
     Id(Uuid),
+    /// Identify a dynamic role by its name within the organization.
     Name(String),
 }
 
@@ -383,6 +387,7 @@ impl From<String> for RoleIdentifier {
 pub struct RoleManager;
 
 impl RoleManager {
+    /// Creates a new [`RoleManager`] instance.
     pub fn new() -> Self {
         Self
     }

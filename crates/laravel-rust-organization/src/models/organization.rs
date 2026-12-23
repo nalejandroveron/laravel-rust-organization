@@ -8,20 +8,31 @@ use super::{Invitation, Member, OrganizationRole, Team};
 /// A tenant workspace (organization / company) that groups members, roles, invitations, and teams.
 #[model(route_key = "slug")]
 pub struct Organization {
+    /// Unique identifier for the organization.
     pub id: Uuid,
+    /// Human-readable organization display name.
     pub name: String,
+    /// Unique URL-safe slug identifying the organization.
     pub slug: String,
+    /// Optional logo URL for the organization.
     pub logo: Option<String>,
+    /// Optional arbitrary JSON metadata attached to the organization.
     pub metadata: Option<serde_json::Value>,
+    /// Timestamp when the organization was created.
     pub created_at: Timestamp,
+    /// Timestamp when the organization was last updated.
     pub updated_at: Timestamp,
 
+    /// Organization [`Member`] records relation.
     #[has_many]
     pub members: HasMany<Member>,
+    /// Organization [`Team`] records relation.
     #[has_many]
     pub teams: HasMany<Team>,
+    /// Organization [`Invitation`] records relation.
     #[has_many]
     pub invitations: HasMany<Invitation>,
+    /// Organization dynamic [`OrganizationRole`] records relation.
     #[has_many]
     pub roles: HasMany<OrganizationRole>,
 }
@@ -42,6 +53,7 @@ impl Organization {
     }
 }
 
+/// Model factory for generating [`Organization`] test records.
 #[factory(Organization)]
 pub struct OrganizationFactory;
 

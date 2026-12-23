@@ -22,12 +22,16 @@ use crate::user::{OrganizationUser, UserId};
 /// [`RequireActiveOrganization`](crate::RequireActiveOrganization) runs.
 #[derive(Clone, Debug, Serialize)]
 pub struct OrganizationContext {
+    /// Active organization for the request.
     pub organization: Organization,
+    /// Authenticated user's membership record in [`Self::organization`].
     pub member: Member,
+    /// Optional active team within [`Self::organization`].
     pub team: Option<Team>,
 }
 
 impl OrganizationContext {
+    /// Returns `true` if the active [`Member`] holds the given `role`.
     pub fn has_role(&self, role: &str) -> bool {
         self.member.has_role(role)
     }
@@ -69,6 +73,7 @@ impl OrganizationContext {
 impl<S: Send + Sync> FromRequestParts<S> for OrganizationContext {
     type Rejection = laravel::Error;
 
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Self> {
         parts
             .extensions
@@ -81,6 +86,7 @@ impl<S: Send + Sync> FromRequestParts<S> for OrganizationContext {
 impl<S: Send + Sync> OptionalFromRequestParts<S> for OrganizationContext {
     type Rejection = laravel::Error;
 
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Option<Self>> {
         Ok(parts.extensions.get::<Self>().cloned())
     }
@@ -89,16 +95,20 @@ impl<S: Send + Sync> OptionalFromRequestParts<S> for OrganizationContext {
 /// Extension methods for reading the resolved [`OrganizationContext`] from a `&Request`
 /// (e.g., inside Inertia `share` middleware or custom request handlers).
 pub trait RequestOrganizationExt {
+    /// Returns the resolved [`OrganizationContext`] attached to the request, if any.
     fn organization_context(&self) -> Option<&OrganizationContext>;
 
+    /// Returns the active [`Organization`] from the resolved context, if any.
     fn active_organization(&self) -> Option<&Organization> {
         self.organization_context().map(|ctx| &ctx.organization)
     }
 
+    /// Returns the active [`Member`] from the resolved context, if any.
     fn active_member(&self) -> Option<&Member> {
         self.organization_context().map(|ctx| &ctx.member)
     }
 
+    /// Returns the active [`Team`] from the resolved context, if any.
     fn active_team(&self) -> Option<&Team> {
         self.organization_context()
             .and_then(|ctx| ctx.team.as_ref())
@@ -126,6 +136,7 @@ impl Deref for ActiveOrganization {
 impl<S: Send + Sync> FromRequestParts<S> for ActiveOrganization {
     type Rejection = laravel::Error;
 
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Self> {
         parts
             .extensions
@@ -138,6 +149,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ActiveOrganization {
 impl<S: Send + Sync> OptionalFromRequestParts<S> for ActiveOrganization {
     type Rejection = laravel::Error;
 
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Option<Self>> {
         Ok(parts
             .extensions
@@ -161,6 +173,7 @@ impl Deref for ActiveMember {
 impl<S: Send + Sync> FromRequestParts<S> for ActiveMember {
     type Rejection = laravel::Error;
 
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Self> {
         parts
             .extensions
@@ -173,6 +186,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ActiveMember {
 impl<S: Send + Sync> OptionalFromRequestParts<S> for ActiveMember {
     type Rejection = laravel::Error;
 
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Option<Self>> {
         Ok(parts
             .extensions
@@ -196,6 +210,7 @@ impl Deref for ActiveTeam {
 impl<S: Send + Sync> FromRequestParts<S> for ActiveTeam {
     type Rejection = laravel::Error;
 
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Self> {
         parts
             .extensions
@@ -209,6 +224,7 @@ impl<S: Send + Sync> FromRequestParts<S> for ActiveTeam {
 impl<S: Send + Sync> OptionalFromRequestParts<S> for ActiveTeam {
     type Rejection = laravel::Error;
 
+    #[allow(clippy::unused_async_trait_impl)]
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Option<Self>> {
         Ok(parts
             .extensions
@@ -224,6 +240,7 @@ impl<S: Send + Sync> OptionalFromRequestParts<S> for ActiveTeam {
 pub struct ActiveOrganizationManager;
 
 impl ActiveOrganizationManager {
+    /// Creates a new [`ActiveOrganizationManager`] instance.
     pub fn new() -> Self {
         Self
     }

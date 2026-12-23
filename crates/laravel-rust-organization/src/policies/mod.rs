@@ -11,19 +11,33 @@ use crate::user::OrganizationUser;
 /// by package policies and package services.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OrganizationAction {
+    /// Update an organization's attributes (`organization:update`).
     OrganizationUpdate,
+    /// Delete an organization (`organization:delete`).
     OrganizationDelete,
+    /// Add a member to an organization (`member:create`).
     MemberCreate,
+    /// Update a member's roles (`member:update`).
     MemberUpdate,
+    /// Remove a member from an organization (`member:delete`).
     MemberDelete,
+    /// Create or list organization invitations (`invitation:create`).
     InvitationCreate,
+    /// Cancel a pending organization invitation (`invitation:cancel`).
     InvitationCancel,
+    /// Create a team inside an organization (`team:create`).
     TeamCreate,
+    /// Update a team or its membership (`team:update`).
     TeamUpdate,
+    /// Delete a team (`team:delete`).
     TeamDelete,
+    /// Create a dynamic organization role (`ac:create`).
     RoleCreate,
+    /// Read or list dynamic organization roles (`ac:read`).
     RoleRead,
+    /// Update a dynamic organization role (`ac:update`).
     RoleUpdate,
+    /// Delete a dynamic organization role (`ac:delete`).
     RoleDelete,
 }
 
@@ -113,6 +127,7 @@ impl OrganizationPolicy {
 pub struct MemberPolicy;
 
 impl MemberPolicy {
+    /// Allows any current member of `org` to list members; hides `org` (`404`) from non-members.
     pub async fn view_any<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -120,6 +135,7 @@ impl MemberPolicy {
         OrganizationPolicy::view(user, org).await
     }
 
+    /// Evaluates [`OrganizationAction::MemberCreate`] against [`AccessControl`](crate::AccessControl).
     pub async fn create<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -127,6 +143,7 @@ impl MemberPolicy {
         authorize_user_action(user, org.id, OrganizationAction::MemberCreate).await
     }
 
+    /// Evaluates [`OrganizationAction::MemberUpdate`] for `target`'s organization.
     pub async fn update<U: OrganizationUser>(user: &U, target: &Member) -> laravel::Result<Access> {
         authorize_user_action(
             user,
@@ -136,6 +153,7 @@ impl MemberPolicy {
         .await
     }
 
+    /// Evaluates [`OrganizationAction::MemberDelete`] for `target`'s organization.
     pub async fn delete<U: OrganizationUser>(user: &U, target: &Member) -> laravel::Result<Access> {
         authorize_user_action(
             user,
@@ -158,6 +176,7 @@ impl InvitationPolicy {
         authorize_user_action(user, org.id, OrganizationAction::InvitationCreate).await
     }
 
+    /// Evaluates [`OrganizationAction::InvitationCreate`] for `org`.
     pub async fn create<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -165,6 +184,7 @@ impl InvitationPolicy {
         authorize_user_action(user, org.id, OrganizationAction::InvitationCreate).await
     }
 
+    /// Evaluates [`OrganizationAction::InvitationCancel`] for `invitation`'s organization.
     pub async fn cancel<U: OrganizationUser>(
         user: &U,
         invitation: &Invitation,
@@ -182,6 +202,7 @@ impl InvitationPolicy {
 pub struct TeamPolicy;
 
 impl TeamPolicy {
+    /// Allows any current member of `org` to list teams when teams are enabled.
     pub async fn view_any<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -195,6 +216,7 @@ impl TeamPolicy {
         OrganizationPolicy::view(user, org).await
     }
 
+    /// Evaluates [`OrganizationAction::TeamCreate`] for `org` when teams are enabled.
     pub async fn create<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -208,6 +230,7 @@ impl TeamPolicy {
         authorize_user_action(user, org.id, OrganizationAction::TeamCreate).await
     }
 
+    /// Evaluates [`OrganizationAction::TeamUpdate`] for `team`'s organization when teams are enabled.
     pub async fn update<U: OrganizationUser>(user: &U, team: &Team) -> laravel::Result<Access> {
         if !laravel::config()
             .section::<OrganizationConfig>()
@@ -218,6 +241,7 @@ impl TeamPolicy {
         authorize_user_action(user, team.organization_id, OrganizationAction::TeamUpdate).await
     }
 
+    /// Evaluates [`OrganizationAction::TeamDelete`] for `team`'s organization when teams are enabled.
     pub async fn delete<U: OrganizationUser>(user: &U, team: &Team) -> laravel::Result<Access> {
         if !laravel::config()
             .section::<OrganizationConfig>()
@@ -233,6 +257,7 @@ impl TeamPolicy {
 pub struct OrganizationRolePolicy;
 
 impl OrganizationRolePolicy {
+    /// Evaluates [`OrganizationAction::RoleRead`] for `org` when dynamic access control is enabled.
     pub async fn view_any<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -246,6 +271,7 @@ impl OrganizationRolePolicy {
         authorize_user_action(user, org.id, OrganizationAction::RoleRead).await
     }
 
+    /// Evaluates [`OrganizationAction::RoleCreate`] for `org` when dynamic access control is enabled.
     pub async fn create<U: OrganizationUser>(
         user: &U,
         org: &Organization,
@@ -259,6 +285,7 @@ impl OrganizationRolePolicy {
         authorize_user_action(user, org.id, OrganizationAction::RoleCreate).await
     }
 
+    /// Evaluates [`OrganizationAction::RoleUpdate`] for `role`'s organization when dynamic access control is enabled.
     pub async fn update<U: OrganizationUser>(
         user: &U,
         role: &OrganizationRole,
@@ -272,6 +299,7 @@ impl OrganizationRolePolicy {
         authorize_user_action(user, role.organization_id, OrganizationAction::RoleUpdate).await
     }
 
+    /// Evaluates [`OrganizationAction::RoleDelete`] for `role`'s organization when dynamic access control is enabled.
     pub async fn delete<U: OrganizationUser>(
         user: &U,
         role: &OrganizationRole,

@@ -1,6 +1,10 @@
+/// Invitation creation, acceptance, rejection, cancellation, and lookup services.
 pub mod invitations;
+/// Organization membership management services.
 pub mod members;
+/// Organization lifecycle and slug validation services.
 pub mod organizations;
+/// Sub-team and team membership management services.
 pub mod teams;
 
 pub use invitations::{

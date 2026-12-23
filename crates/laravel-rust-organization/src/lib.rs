@@ -1,21 +1,35 @@
 //! Headless multi-tenancy, organizations, teams, invitations, feature flags, and policy-driven
 //! authorization for **Laravel for Rust** (`laravel-rust`).
 
+/// Static and dynamic role-based access control (RBAC) primitives.
 pub mod access;
+/// Environment-backed configuration section (`OrganizationConfig`).
 pub mod config;
+/// Request tenant context, extractors, and session active-organization manager.
 pub mod context;
+/// Domain error types and HTTP/localized error responses.
 pub mod errors;
+/// Lifecycle events dispatched on organization, member, team, and invitation changes.
 pub mod events;
+/// Organization- and team-scoped feature flag middleware and guards.
 pub mod features;
 pub mod lang;
+/// Invitation mailable and cryptographic token helpers.
 pub mod mail;
+/// HTTP middleware and handler guard helpers for resolving and authorizing tenants.
 pub mod middleware;
+/// Eloquent-style database models and factories for organizations, members, teams, invitations, and roles.
 pub mod models;
 mod pages;
+/// Authorization policies for organizations, members, invitations, teams, and roles.
 pub mod policies;
+/// Laravel service provider registering migrations, translations, views, commands, and hooks.
 pub mod provider;
+/// Application registry for configuring users, access control, hooks, and pages.
 pub mod registry;
+/// High-level service managers for organizations, members, invitations, and teams.
 pub mod services;
+/// User model integration trait, typed foreign-key descriptors, and email normalization.
 pub mod user;
 
 pub use access::{

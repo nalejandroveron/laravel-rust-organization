@@ -28,8 +28,11 @@ use crate::user::{OrganizationUser, normalize_email};
 /// Input payload for [`InvitationManager::invite`].
 #[derive(Clone, Debug)]
 pub struct CreateInvitationInput {
+    /// Recipient email address (normalized before persistence).
     pub email: String,
+    /// Optional role list to grant upon acceptance (defaults to `OrganizationConfig::default_member_role`).
     pub roles: Option<Vec<String>>,
+    /// Optional team ID to enroll the recipient into upon acceptance.
     pub team_id: Option<Uuid>,
     /// If `true` and a pending invitation already exists for the same email, cancels/replaces it
     /// and sends a fresh invitation.
@@ -41,6 +44,7 @@ pub struct CreateInvitationInput {
 }
 
 impl CreateInvitationInput {
+    /// Creates a new invitation input targeting `email`.
     pub fn new(email: impl Into<String>) -> Self {
         Self {
             email: email.into(),
@@ -51,11 +55,13 @@ impl CreateInvitationInput {
         }
     }
 
+    /// Sets a single role to grant upon acceptance.
     pub fn role(mut self, role: impl Into<String>) -> Self {
         self.roles = Some(vec![role.into()]);
         self
     }
 
+    /// Sets multiple roles to grant upon acceptance.
     pub fn roles<I, S>(mut self, roles: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -65,11 +71,13 @@ impl CreateInvitationInput {
         self
     }
 
+    /// Associates the invitation with `team_id`.
     pub fn team_id(mut self, team_id: Uuid) -> Self {
         self.team_id = Some(team_id);
         self
     }
 
+    /// Controls whether existing pending invitations for the same email should be canceled and replaced.
     pub fn resend(mut self, resend: bool) -> Self {
         self.resend = resend;
         self
@@ -85,7 +93,9 @@ impl CreateInvitationInput {
 /// Identifies an invitation either by its public [`Uuid`] ID or by its secret plaintext `token`.
 #[derive(Clone, Debug)]
 pub enum InvitationLookup {
+    /// Look up an invitation by its primary key UUID.
     Id(Uuid),
+    /// Look up an invitation by its plaintext acceptance token.
     Token(String),
 }
 
@@ -96,6 +106,7 @@ impl From<Uuid> for InvitationLookup {
 }
 
 impl InvitationLookup {
+    /// Constructs a token-based [`InvitationLookup`].
     pub fn token(token: impl Into<String>) -> Self {
         Self::Token(token.into())
     }
@@ -105,7 +116,9 @@ impl InvitationLookup {
 /// one-time plaintext acceptance `token` (not stored in the database).
 #[derive(Clone, Debug)]
 pub struct CreatedInvitation {
+    /// Persisted [`Invitation`] record.
     pub invitation: Invitation,
+    /// One-time plaintext acceptance token delivered to the invitee.
     pub token: String,
 }
 
@@ -114,6 +127,7 @@ pub struct CreatedInvitation {
 pub struct InvitationManager;
 
 impl InvitationManager {
+    /// Creates a new [`InvitationManager`] instance.
     pub fn new() -> Self {
         Self
     }
@@ -144,8 +158,12 @@ impl InvitationManager {
             .roles
             .unwrap_or_else(|| vec![org_config.default_member_role.clone()]);
 
-        let expires_at: laravel::time::Timestamp =
-            (laravel::now() + (org_config.invitation_expires_in_secs as i64).seconds()).into();
+        let expires_at: laravel::time::Timestamp = (laravel::now()
+            + org_config
+                .invitation_expires_in_secs
+                .cast_signed()
+                .seconds())
+        .into();
         let email = normalize_email(&input.email);
         let formatted_roles = format_roles(&roles);
         let role_refs = parse_roles(&formatted_roles);

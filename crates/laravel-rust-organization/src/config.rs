@@ -32,7 +32,7 @@ pub struct OrganizationConfig {
     pub membership_limit: Option<u64>,
 
     /// Lifetime of newly created invitations in seconds (default: 48 hours = 172,800s).
-    #[env("ORGANIZATION_INVITATION_EXPIRES_IN", default = 172800)]
+    #[env("ORGANIZATION_INVITATION_EXPIRES_IN", default = 172_800)]
     pub invitation_expires_in_secs: u64,
 
     /// Whether re-inviting an already-invited email cancels previous pending invitations automatically.

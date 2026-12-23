@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 mod common;
 
 use common::User;
@@ -19,6 +21,7 @@ use laravel_rust_organization::{
 use serde_json::json;
 
 #[flag]
+#[allow(clippy::unnecessary_wraps)]
 fn org_seat_limit(org: &Organization) -> Option<u32> {
     match org
         .metadata
@@ -32,6 +35,7 @@ fn org_seat_limit(org: &Organization) -> Option<u32> {
 }
 
 #[flag]
+#[allow(clippy::unnecessary_wraps)]
 fn team_deploy_env(team: &Team) -> Option<String> {
     if team.name == "Core" {
         Some("canary".to_owned())
@@ -278,27 +282,27 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
     let mail_fake = app.scope(async || mail::fake()).await;
 
     // 1. Owner creates two organizations via HTTP.
-    let org_a_res = app
+    let acme_res = app
         .post("/orgs")
         .acting_as(&owner)
         .json(json!({ "name": "Acme Inc", "slug": "acme-inc" }))
         .await;
-    org_a_res.assert_ok();
-    let org_a_body: serde_json::Value = org_a_res.json();
-    let org_a_id: Uuid = org_a_body["organization_id"]
+    acme_res.assert_ok();
+    let acme_body: serde_json::Value = acme_res.json();
+    let acme_id: Uuid = acme_body["organization_id"]
         .as_str()
         .unwrap()
         .parse()
         .unwrap();
 
-    let org_b_res = app
+    let other_res = app
         .post("/orgs")
         .acting_as(&owner)
         .json(json!({ "name": "Other Co", "slug": "other-co" }))
         .await;
-    org_b_res.assert_ok();
-    let org_b_body: serde_json::Value = org_b_res.json();
-    let org_b_id: Uuid = org_b_body["organization_id"]
+    other_res.assert_ok();
+    let other_body: serde_json::Value = other_res.json();
+    let other_id: Uuid = other_body["organization_id"]
         .as_str()
         .unwrap()
         .parse()
@@ -309,11 +313,11 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
         .scope(async || -> laravel::Result<_> {
             let teams = laravel::container::resolve::<TeamManager>().await?;
             let roles = laravel::container::resolve::<RoleManager>().await?;
-            let team = teams.create_team(&owner, org_a_id, "Core").await?;
+            let team = teams.create_team(&owner, acme_id, "Core").await?;
             let role = roles
                 .create_role(
                     &owner,
-                    org_a_id,
+                    acme_id,
                     "billing_clerk",
                     PermissionRequest::one("invoice", "create"),
                 )
@@ -351,7 +355,7 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
         .json(json!({ "token": token }))
         .await
         .assert_ok()
-        .assert_json_path("organization_id", org_a_id.to_string())
+        .assert_json_path("organization_id", acme_id.to_string())
         .assert_json_path("role", "billing_clerk");
 
     // 5. Alice switches active workspace + team in session and reads /workspace.
@@ -359,7 +363,7 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
         .post("/workspace/switch")
         .acting_as(&invitee)
         .json(json!({
-            "organization_id": org_a_id,
+            "organization_id": acme_id,
             "team_id": core_team.id,
         }))
         .await;
@@ -406,7 +410,7 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
     app.get("/workspace")
         .acting_as(&invitee)
         .header("accept", "application/json")
-        .header("x-organization-id", org_b_id.to_string())
+        .header("x-organization-id", other_id.to_string())
         .await
         .assert_forbidden()
         .assert_json_path("error", "not_a_member");
@@ -426,7 +430,7 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
         roles
             .update_role(
                 &owner,
-                org_a_id,
+                acme_id,
                 RoleIdentifier::Id(billing_role.id),
                 Some("finance_ops"),
                 None,
@@ -452,7 +456,7 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
         let err = roles
             .delete_role(
                 &owner,
-                org_a_id,
+                acme_id,
                 RoleIdentifier::Name("finance_ops".to_owned()),
             )
             .await
@@ -462,15 +466,15 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
             Some(OrganizationError::RoleInUse(name)) if name == "finance_ops"
         ));
 
-        let alice_member = members.get_member(&invitee, org_a_id).await?;
+        let alice_member = members.get_member(&invitee, acme_id).await?;
         members
-            .update_member_role(&owner, org_a_id, alice_member.id, vec!["member".to_owned()])
+            .update_member_role(&owner, acme_id, alice_member.id, vec!["member".to_owned()])
             .await?;
 
         roles
             .delete_role(
                 &owner,
-                org_a_id,
+                acme_id,
                 RoleIdentifier::Name("finance_ops".to_owned()),
             )
             .await?;
@@ -488,9 +492,9 @@ async fn saas_onboarding_invite_accept_switch_and_cross_tenant_isolation() -> la
     // 9. Alice can leave Org A, while the sole owner cannot.
     app.scope(async || -> laravel::Result<()> {
         let members = laravel::container::resolve::<MemberManager>().await?;
-        members.leave(&invitee, org_a_id).await?;
+        members.leave(&invitee, acme_id).await?;
 
-        let err = members.leave(&owner, org_a_id).await.unwrap_err();
+        let err = members.leave(&owner, acme_id).await.unwrap_err();
         assert!(matches!(
             err.downcast_ref::<OrganizationError>(),
             Some(OrganizationError::LastOwnerCannotBeRemoved)

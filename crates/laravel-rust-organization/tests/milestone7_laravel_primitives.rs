@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 mod common;
 
 use laravel::auth::Authenticate;

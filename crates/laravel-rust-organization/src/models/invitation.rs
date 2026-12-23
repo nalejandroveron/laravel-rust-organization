@@ -13,33 +13,48 @@ use crate::user::UserId;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
 pub enum InvitationStatus {
+    /// Invitation has been sent and is awaiting a response.
     Pending,
+    /// Recipient accepted the invitation and joined the organization.
     Accepted,
+    /// Recipient declined the invitation.
     Rejected,
+    /// An organization member revoked the invitation before acceptance.
     Canceled,
 }
 
 /// A pending or resolved invitation for an email address to join an organization (and optional team).
 #[model]
 pub struct Invitation {
+    /// Unique identifier for the invitation.
     pub id: Uuid,
+    /// Organization the recipient is invited to join.
     pub organization_id: Uuid,
+    /// Normalized recipient email address.
     pub email: String,
     /// Comma-separated role names to grant upon acceptance.
     pub role: String,
+    /// Current lifecycle state of the invitation.
     pub status: InvitationStatus,
     /// SHA-256 hex digest of the opaque invitation secret delivered in the invitation email.
     /// Hidden from serialization so admin listings never expose the acceptance capability.
     #[serde(skip)]
     pub token_hash: String,
+    /// Optional team the recipient will also be added to upon acceptance.
     pub team_id: Option<Uuid>,
+    /// User ID of the member who created the invitation, if still present.
     pub inviter_id: Option<UserId>,
+    /// Timestamp after which the invitation can no longer be accepted.
     pub expires_at: Timestamp,
+    /// Timestamp when the invitation was created.
     pub created_at: Timestamp,
+    /// Timestamp when the invitation was last updated.
     pub updated_at: Timestamp,
 
+    /// Parent [`Organization`] relation.
     #[belongs_to]
     pub organization: BelongsTo<Organization>,
+    /// Optional target [`Team`] relation.
     #[belongs_to]
     pub team: BelongsTo<Option<Team>>,
 }
@@ -56,6 +71,7 @@ impl Invitation {
     }
 }
 
+/// Model factory for generating [`Invitation`] test records.
 #[factory(Invitation)]
 pub struct InvitationFactory;
 
@@ -73,27 +89,33 @@ impl InvitationFactory {
         })
     }
 
+    /// Marks the generated invitation as [`InvitationStatus::Accepted`].
     pub fn accepted(self) -> Self {
         self.state(|inv, _| inv.status(InvitationStatus::Accepted))
     }
 
+    /// Marks the generated invitation as [`InvitationStatus::Rejected`].
     pub fn rejected(self) -> Self {
         self.state(|inv, _| inv.status(InvitationStatus::Rejected))
     }
 
+    /// Marks the generated invitation as [`InvitationStatus::Canceled`].
     pub fn canceled(self) -> Self {
         self.state(|inv, _| inv.status(InvitationStatus::Canceled))
     }
 
+    /// Sets `expires_at` to one hour in the past.
     pub fn expired(self) -> Self {
         self.state(|inv, _| inv.expires_at(laravel::now() - 1.hours()))
     }
 
+    /// Sets the invitation's role string (supports comma-separated multi-roles).
     pub fn with_role(self, role: impl Into<String>) -> Self {
         let role = role.into();
         self.state(move |inv, _| inv.role(role.clone()))
     }
 
+    /// Hashes `plaintext` and stores the resulting digest in `token_hash`.
     pub fn with_plaintext_token(self, plaintext: &str) -> Self {
         let digest = hash_invitation_token(plaintext);
         self.state(move |inv, _| inv.token_hash(digest.clone()))

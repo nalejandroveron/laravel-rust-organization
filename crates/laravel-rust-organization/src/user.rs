@@ -15,14 +15,23 @@ use crate::errors::OrganizationError;
 /// Database column kind derived from the host application's `User` [`Model::Key`] type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UserKeyKind {
+    /// 64-bit unsigned integer (`u64`, e.g. `BIGINT UNSIGNED`).
     UnsignedBigInt,
+    /// 32-bit unsigned integer (`u32`, e.g. `INT UNSIGNED`).
     UnsignedInt,
+    /// 16-bit unsigned integer (`u16`, e.g. `SMALLINT UNSIGNED`).
     UnsignedSmallInt,
+    /// 64-bit signed integer (`i64`, e.g. `BIGINT`).
     SignedBigInt,
+    /// 32-bit signed integer (`i32`, e.g. `INT`).
     SignedInt,
+    /// 16-bit signed integer (`i16`, e.g. `SMALLINT`).
     SignedSmallInt,
+    /// Universally unique identifier (`Uuid`).
     Uuid,
+    /// Lexicographically sortable identifier (`Ulid`).
     Ulid,
+    /// Variable-length text/string key (`String`).
     String,
 }
 
@@ -104,10 +113,15 @@ impl UserKeyKind {
 /// `ON DELETE SET NULL`) and [`UserId`] binds and decodes with the native column type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UserKeySchema {
+    /// Rust model name from `Model::META.name`.
     pub model_name: &'static str,
+    /// Database table name from `Model::META.table`.
     pub table: &'static str,
+    /// Primary key column name from `Model::META.key`.
     pub column: &'static str,
+    /// Rust type name of `Model::Key`.
     pub key_type_name: &'static str,
+    /// Classified SQL column kind for foreign-key generation and decoding.
     pub kind: UserKeyKind,
 }
 
@@ -339,10 +353,15 @@ pub(crate) async fn resolve_user_fk_column(
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum UserId {
+    /// Unsigned integer user key (`u64`, `u32`, or `u16`).
     Unsigned(u64),
+    /// Signed integer user key (`i64`, `i32`, or `i16`).
     Signed(i64),
+    /// UUID user key.
     Uuid(Uuid),
+    /// ULID user key.
     Ulid(Ulid),
+    /// String/text user key.
     Text(String),
 }
 
@@ -504,18 +523,17 @@ impl UserId {
     pub(crate) fn fake_for_active_schema(fake: &mut Faker) -> Self {
         let kind = laravel::config()
             .get::<UserKeySchema>()
-            .map(|s| s.kind)
-            .unwrap_or(UserKeyKind::String);
+            .map_or(UserKeyKind::String, |s| s.kind);
 
         let uuid = fake.uuid();
+        let [b0, b1, b2, b3, ..] = *uuid.as_bytes();
+        let sample = u32::from_be_bytes([b0, b1, b2, b3]);
         match kind {
             UserKeyKind::UnsignedBigInt
             | UserKeyKind::UnsignedInt
-            | UserKeyKind::UnsignedSmallInt => {
-                Self::Unsigned((uuid.as_u128() as u32).max(1) as u64)
-            }
+            | UserKeyKind::UnsignedSmallInt => Self::Unsigned(u64::from(sample.max(1))),
             UserKeyKind::SignedBigInt | UserKeyKind::SignedInt | UserKeyKind::SignedSmallInt => {
-                Self::Signed(((uuid.as_u128() as u32) & 0x7fff_ffff).max(1) as i64)
+                Self::Signed(i64::from((sample & 0x7fff_ffff).max(1)))
             }
             UserKeyKind::Uuid => Self::Uuid(uuid),
             UserKeyKind::Ulid => Self::Ulid(laravel::str::ulid()),
@@ -646,8 +664,7 @@ impl Nullable for UserId {
     fn null() -> Value<'static> {
         let kind = laravel::config()
             .get::<UserKeySchema>()
-            .map(|s| s.kind)
-            .unwrap_or(UserKeyKind::String);
+            .map_or(UserKeyKind::String, |s| s.kind);
 
         match kind {
             UserKeyKind::UnsignedBigInt
@@ -910,7 +927,7 @@ mod tests {
             email: "ada@example.com".into(),
             password: password.clone(),
             remember_token: None,
-            __connection: Default::default(),
+            __connection: laravel::model::__Connection::default(),
         };
         assert_eq!(
             split_user.organization_display_name(),
@@ -923,7 +940,7 @@ mod tests {
             email: "grace@example.com".into(),
             password: password.clone(),
             remember_token: None,
-            __connection: Default::default(),
+            __connection: laravel::model::__Connection::default(),
         };
         assert_eq!(
             single_user.organization_display_name(),
@@ -935,7 +952,7 @@ mod tests {
             email: "anon@example.com".into(),
             password,
             remember_token: None,
-            __connection: Default::default(),
+            __connection: laravel::model::__Connection::default(),
         };
         assert_eq!(default_user.organization_display_name(), None);
     }

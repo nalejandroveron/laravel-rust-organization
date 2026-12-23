@@ -31,6 +31,7 @@ use crate::user::UserId;
 pub struct ResolveOrganization;
 
 impl ResolveOrganization {
+    /// Creates a new [`ResolveOrganization`] middleware instance.
     pub const fn new() -> Self {
         Self
     }
@@ -50,6 +51,7 @@ impl Middleware for ResolveOrganization {
 pub struct RequireActiveOrganization;
 
 impl RequireActiveOrganization {
+    /// Creates a new [`RequireActiveOrganization`] middleware instance.
     pub const fn new() -> Self {
         Self
     }
@@ -410,17 +412,15 @@ async fn resolve_into_request(request: &mut Request) -> laravel::Result<bool> {
                 Err(_) => None,
             };
 
-            match resolved {
-                Some(pair) => pair,
-                None => {
-                    // Clear stale or revoked session reference gracefully.
-                    if let Ok(session) = request.session() {
-                        session.forget(&org_config.session_active_org_key);
-                        session.forget(&org_config.session_active_team_key);
-                    }
-                    return Ok(true);
+            let Some(pair) = resolved else {
+                // Clear stale or revoked session reference gracefully.
+                if let Ok(session) = request.session() {
+                    session.forget(&org_config.session_active_org_key);
+                    session.forget(&org_config.session_active_team_key);
                 }
-            }
+                return Ok(true);
+            };
+            pair
         }
     };
 

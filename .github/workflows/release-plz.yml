@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           head_branch=$(jq -r '.head_branch // empty' <<< "$PR")
-          version=$(jq -r '.releases[]? | select(.package_name == "laravel-rust-organization") | .version' <<< "$PR")
+          version=$(jq -r '.releases[]? | select(.package_name == "laravel-rust-organization") | .version' <<< "$PR" | head -n 1)
 
           if [[ -z "$head_branch" || -z "$version" ]]; then
             echo "No release PR update needed for laravel-rust-organization."
@@ -75,7 +75,10 @@ jobs:
           git fetch origin "$head_branch"
           git checkout -fB "$head_branch" "origin/$head_branch"
 
-          sed -i -E "s|^(laravel-rust-organization = \")[^\"]+(\")\$|\1${version}\2|" README.md
+          sed -i -E \
+            -e "s|^(laravel-rust-organization = \")[^\"]+(\")\$|\1${version}\2|" \
+            -e "s|^(laravel-rust-organization = \{ version = \")[^\"]+(\", .*)\$|\1${version}\2|" \
+            README.md
 
           if ! git diff --quiet README.md; then
             git config user.name "github-actions[bot]"

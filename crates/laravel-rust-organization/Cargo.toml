@@ -24,6 +24,9 @@ include = [
 [package.metadata.docs.rs]
 features = ["database-sqlite"]
 
+[lints]
+workspace = true
+
 [features]
 default = []
 database-sqlite = ["laravel-rust/database-sqlite"]

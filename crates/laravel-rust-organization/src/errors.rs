@@ -9,152 +9,194 @@ use serde_json::json;
 /// [`code`](Self::code) rendered for JSON clients.
 #[derive(Debug, thiserror::Error, Status)]
 pub enum OrganizationError {
+    /// Request has no authenticated user.
     #[error("Authentication is required.")]
     #[status(401)]
     Unauthenticated,
 
+    /// User has reached their maximum allowed number of organizations.
     #[error("You have reached the maximum number of organizations.")]
     #[status(403)]
     OrganizationLimitReached,
 
+    /// Requested organization slug is already in use.
     #[error("Organization slug `{0}` is already taken.")]
     #[status(409)]
     SlugTaken(String),
 
+    /// Provided organization slug failed format validation.
     #[error("Organization slug `{0}` is invalid.")]
     #[status(422)]
     InvalidSlug(String),
 
+    /// Requested organization does not exist (or is hidden from the caller).
     #[error("Organization not found.")]
     #[status(404)]
     OrganizationNotFound,
 
+    /// No active organization is selected on the request or session.
     #[error("No active organization is selected.")]
     #[status(403)]
     NoActiveOrganization,
 
+    /// Authenticated user does not belong to the target organization.
     #[error("You are not a member of this organization.")]
     #[status(403)]
     NotAMember,
 
+    /// Requested membership record could not be found.
     #[error("Member not found.")]
     #[status(404)]
     MemberNotFound,
 
+    /// Target user already belongs to the organization.
     #[error("User is already a member of this organization.")]
     #[status(409)]
     AlreadyAMember,
 
+    /// Organization has reached its configured membership limit.
     #[error("This organization has reached its membership limit.")]
     #[status(403)]
     MembershipLimitReached,
 
+    /// Active member lacks the role or permission required for the operation.
     #[error("You do not have permission to perform this action.")]
     #[status(403)]
     InsufficientPermissions,
 
+    /// Removing or demoting the target member would leave the organization without any owner.
     #[error("Cannot remove or demote the last owner of an organization.")]
     #[status(400)]
     LastOwnerCannotBeRemoved,
 
+    /// A non-owner attempted to assign, modify, or remove the owner role.
     #[error("Only an organization owner may assign or modify the owner role.")]
     #[status(403)]
     OwnerRoleEscalationDenied,
 
+    /// Referenced role name is not registered statically or dynamically.
     #[error("Unknown role `{0}`.")]
     #[status(422)]
     UnknownRole(String),
 
+    /// A dynamic role with the given name already exists in the organization.
     #[error("Role `{0}` already exists in this organization.")]
     #[status(409)]
     RoleAlreadyExists(String),
 
+    /// Role name is reserved (built-in, static, or invalid) and cannot be managed dynamically.
     #[error("Role `{0}` is reserved and cannot be created or modified dynamically.")]
     #[status(422)]
     ReservedRoleName(String),
 
+    /// Requested dynamic role could not be found in the organization.
     #[error("Role `{0}` not found.")]
     #[status(404)]
     RoleNotFound(String),
 
+    /// Dynamic role is still assigned to members or pending invitations and cannot be deleted.
     #[error(
         "Role `{0}` is currently assigned to members or active invitations and cannot be deleted."
     )]
     #[status(409)]
     RoleInUse(String),
 
+    /// Referenced `(resource, action)` permission is not declared in [`AccessControl`](crate::AccessControl).
     #[error("Unknown permission `{resource}:{action}`.")]
     #[status(422)]
-    UnknownPermission { resource: String, action: String },
+    UnknownPermission {
+        /// Undeclared or mismatched resource name.
+        resource: String,
+        /// Undeclared action name on `resource`.
+        action: String,
+    },
 
+    /// Dynamic access control is disabled in [`OrganizationConfig`](crate::OrganizationConfig).
     #[error("Dynamic access control is disabled.")]
     #[status(403)]
     DynamicAccessControlDisabled,
 
+    /// Organization has reached its configured dynamic role limit.
     #[error("This organization has reached its maximum number of dynamic roles.")]
     #[status(403)]
     RoleLimitReached,
 
+    /// Requested invitation does not exist.
     #[error("Invitation not found.")]
     #[status(404)]
     InvitationNotFound,
 
+    /// An active pending invitation already exists for the given email address.
     #[error("An active invitation already exists for `{0}`.")]
     #[status(409)]
     InvitationAlreadyExists(String),
 
+    /// Invitation has passed its expiration timestamp.
     #[error("This invitation has expired.")]
     #[status(410)]
     InvitationExpired,
 
+    /// Invitation has already been accepted, rejected, or canceled.
     #[error("This invitation is no longer pending.")]
     #[status(409)]
     InvitationNotPending,
 
+    /// Authenticated user's email does not match the invitation's recipient email.
     #[error("This invitation belongs to a different email address.")]
     #[status(403)]
     InvitationEmailMismatch,
 
+    /// Inviter has reached their configured pending invitation limit.
     #[error("You have reached the maximum number of pending invitations.")]
     #[status(403)]
     InvitationLimitReached,
 
+    /// User must verify their email address before performing the invitation action.
     #[error("You must verify your email address before performing this invitation action.")]
     #[status(403)]
     EmailVerificationRequired,
 
+    /// Teams feature is disabled in [`OrganizationConfig`](crate::OrganizationConfig).
     #[error("Teams are disabled.")]
     #[status(403)]
     TeamsDisabled,
 
+    /// Requested team does not exist (or is not active).
     #[error("Team not found.")]
     #[status(404)]
     TeamNotFound,
 
+    /// Organization has reached its configured maximum number of teams.
     #[error("This organization has reached its maximum number of teams.")]
     #[status(403)]
     TeamLimitReached,
 
+    /// Team has reached its configured maximum number of members.
     #[error("This team has reached its maximum number of members.")]
     #[status(403)]
     TeamMemberLimitReached,
 
+    /// Organization configuration forbids removing the last remaining team.
     #[error("Cannot remove the last remaining team in this organization.")]
     #[status(400)]
     CannotRemoveLastTeam,
 
+    /// Target user is already a member of the team.
     #[error("User is already a member of this team.")]
     #[status(409)]
     AlreadyATeamMember,
 
+    /// Target user is not a member of the team.
     #[error("User is not a member of this team.")]
     #[status(404)]
     TeamMemberNotFound,
 
+    /// Required tenant feature flag is not active.
     #[error("Feature `{0}` is not active for this tenant.")]
     #[status(403)]
     FeatureInactive(String),
 
+    /// User identifier could not be parsed or converted for the configured user key schema.
     #[error("Invalid user identifier: {0}")]
     #[status(422)]
     InvalidUserId(String),

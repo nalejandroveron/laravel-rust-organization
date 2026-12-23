@@ -35,6 +35,7 @@ impl<F: Feature<Scope = Organization>> Clone for RequireOrganizationFeature<F> {
 }
 
 impl<F: Feature<Scope = Organization>> RequireOrganizationFeature<F> {
+    /// Creates middleware requiring `feature` to be active on the request's active [`Organization`].
     pub const fn new(feature: F) -> Self {
         Self { feature }
     }
@@ -60,6 +61,7 @@ impl<F: Feature<Scope = Team>> Clone for RequireTeamFeature<F> {
 }
 
 impl<F: Feature<Scope = Team>> RequireTeamFeature<F> {
+    /// Creates middleware requiring `feature` to be active on the request's active [`Team`].
     pub const fn new(feature: F) -> Self {
         Self { feature }
     }
@@ -96,6 +98,8 @@ impl<TF: Feature<Scope = Team>, OF: Feature<Scope = Organization>> Clone
 impl<TF: Feature<Scope = Team>, OF: Feature<Scope = Organization>>
     RequireTeamOrOrganizationFeature<TF, OF>
 {
+    /// Creates middleware checking `team_feature` on the active [`Team`] and falling back to
+    /// `org_feature` on the active [`Organization`].
     pub const fn new(team_feature: TF, org_feature: OF) -> Self {
         Self {
             team_feature,

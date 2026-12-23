@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 mod common;
 
 use laravel::auth::{Access, policy};
@@ -509,7 +511,7 @@ impl AppOrganizationPolicy {
             .metadata
             .as_ref()
             .and_then(|meta| meta.get("frozen"))
-            .and_then(|val| val.as_bool())
+            .and_then(serde_json::Value::as_bool)
             .unwrap_or(false);
         if frozen {
             return Ok(Access::deny("Frozen organizations cannot be modified."));

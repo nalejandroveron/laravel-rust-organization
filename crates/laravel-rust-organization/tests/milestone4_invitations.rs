@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 mod common;
 
 use laravel::mail;
@@ -490,6 +492,7 @@ async fn expired_invitations_do_not_count_against_invitation_limit() -> laravel:
 }
 
 #[laravel::test(app = common::create_app)]
+#[allow(clippy::unused_async)]
 async fn default_invitation_email_renders_without_url_or_inviter_name() -> laravel::Result<()> {
     let email = OrganizationInvitationEmail {
         invitation_id: laravel::str::uuid(),

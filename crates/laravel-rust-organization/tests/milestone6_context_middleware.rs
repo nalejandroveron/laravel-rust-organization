@@ -1,3 +1,5 @@
+#![allow(missing_docs)]
+
 mod common;
 
 use common::User;
@@ -99,7 +101,7 @@ async fn web_session_active_org_team_and_revocation_cleanup() -> laravel::Result
         })
         .create();
 
-    let (owner, alice, org1, org2, eng_team) = app
+    let (owner, alice, first_org, second_org, eng_team) = app
         .scope(async || -> laravel::Result<_> {
             let owner = common::create_verified_user("Owner", "m6-web-owner@example.com").await?;
             let alice = common::create_verified_user("Alice", "m6-web-alice@example.com").await?;
@@ -108,24 +110,26 @@ async fn web_session_active_org_team_and_revocation_cleanup() -> laravel::Result
             let members = app.resolve::<MemberManager>().await;
             let teams = app.resolve::<TeamManager>().await;
 
-            let (org1, _) = orgs
+            let (first_org, _) = orgs
                 .create(&owner, CreateOrganizationInput::new("Org One", "org-one"))
                 .await?;
-            let (org2, _) = orgs
+            let (second_org, _) = orgs
                 .create(&owner, CreateOrganizationInput::new("Org Two", "org-two"))
                 .await?;
 
             members
-                .add_member(org1.id, AddMemberInput::new(alice.id, "member"))
+                .add_member(first_org.id, AddMemberInput::new(alice.id, "member"))
                 .await?;
             members
-                .add_member(org2.id, AddMemberInput::new(alice.id, "admin"))
+                .add_member(second_org.id, AddMemberInput::new(alice.id, "admin"))
                 .await?;
 
-            let eng = teams.create_team(&owner, org1.id, "Engineering").await?;
+            let eng = teams
+                .create_team(&owner, first_org.id, "Engineering")
+                .await?;
             teams.add_team_member(&owner, eng.id, alice.id).await?;
 
-            Ok((owner, alice, org1, org2, eng))
+            Ok((owner, alice, first_org, second_org, eng))
         })
         .await?;
 
@@ -195,8 +199,8 @@ async fn web_session_active_org_team_and_revocation_cleanup() -> laravel::Result
     // Revoke Alice from org-two -> next request detects revocation, clears session, and denies!
     app.scope(async || -> laravel::Result<()> {
         let members = app.resolve::<MemberManager>().await;
-        members.leave(&alice, org2.id).await?;
-        let _ = (&owner, &org1);
+        members.leave(&alice, second_org.id).await?;
+        let _ = (&owner, &first_org);
         Ok(())
     })
     .await?;

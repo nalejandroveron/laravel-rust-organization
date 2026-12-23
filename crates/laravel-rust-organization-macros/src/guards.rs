@@ -7,7 +7,7 @@ use syn::{Expr, FnArg, ItemFn, Lit, Signature, Token, Type, bracketed, parenthes
 
 pub(crate) fn expand_unit_guard(
     attr_name: &str,
-    guard_type: TokenStream,
+    guard_type: &TokenStream,
     args: TokenStream,
     function: ItemFn,
 ) -> syn::Result<TokenStream> {
@@ -46,7 +46,7 @@ pub(crate) fn expand_require_role_one(
         ::laravel_rust_organization::__check_role_one(parts, #role_expr).await
     };
 
-    expand_generated_guard(ATTR, function, body)
+    expand_generated_guard(ATTR, function, &body)
 }
 
 pub(crate) fn expand_require_role_any(
@@ -78,7 +78,7 @@ pub(crate) fn expand_require_role_any(
         ::laravel_rust_organization::__check_role_any(parts, [#(#items),*]).await
     };
 
-    expand_generated_guard(ATTR, function, body)
+    expand_generated_guard(ATTR, function, &body)
 }
 
 pub(crate) fn expand_require_permission_one(
@@ -103,7 +103,7 @@ pub(crate) fn expand_require_permission_one(
         ::laravel_rust_organization::__check_permission_one(parts, #resource, #action).await
     };
 
-    expand_generated_guard(ATTR, function, body)
+    expand_generated_guard(ATTR, function, &body)
 }
 
 pub(crate) fn expand_require_permission_all(
@@ -161,7 +161,7 @@ pub(crate) fn expand_require_permission_all(
         }
     };
 
-    expand_generated_guard(ATTR, function, body)
+    expand_generated_guard(ATTR, function, &body)
 }
 
 pub(crate) fn expand_require_organization_feature(
@@ -183,7 +183,7 @@ pub(crate) fn expand_require_organization_feature(
         ::laravel_rust_organization::__check_organization_feature(parts, #flag_expr).await
     };
 
-    expand_generated_guard(ATTR, function, body)
+    expand_generated_guard(ATTR, function, &body)
 }
 
 pub(crate) fn expand_require_team_feature(
@@ -205,7 +205,7 @@ pub(crate) fn expand_require_team_feature(
         ::laravel_rust_organization::__check_team_feature(parts, #flag_expr).await
     };
 
-    expand_generated_guard(ATTR, function, body)
+    expand_generated_guard(ATTR, function, &body)
 }
 
 pub(crate) fn expand_require_team_or_organization_feature(
@@ -233,13 +233,13 @@ pub(crate) fn expand_require_team_or_organization_feature(
         .await
     };
 
-    expand_generated_guard(ATTR, function, body)
+    expand_generated_guard(ATTR, function, &body)
 }
 
 fn expand_generated_guard(
     attr_name: &str,
     mut function: ItemFn,
-    check_body: TokenStream,
+    check_body: &TokenStream,
 ) -> syn::Result<TokenStream> {
     require_async_handler(&function.sig, attr_name)?;
 
@@ -468,7 +468,7 @@ mod tests {
     fn unit_guards_insert_built_in_guard_before_user_args() {
         let expanded = expand_unit_guard(
             "laravel_rust_organization::require_active_organization",
-            quote!(::laravel_rust_organization::__RequireActiveOrganizationGuard),
+            &quote!(::laravel_rust_organization::__RequireActiveOrganizationGuard),
             TokenStream::new(),
             sample_fn(),
         )
@@ -485,7 +485,7 @@ mod tests {
     fn unit_guards_reject_arguments() {
         let err = expand_unit_guard(
             "laravel_rust_organization::resolve_organization",
-            quote!(::laravel_rust_organization::__ResolveOrganizationGuard),
+            &quote!(::laravel_rust_organization::__ResolveOrganizationGuard),
             quote!("unexpected"),
             sample_fn(),
         )

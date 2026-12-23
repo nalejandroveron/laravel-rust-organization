@@ -31,7 +31,7 @@ pub fn page(args: TokenStream, input: TokenStream) -> TokenStream {
         Err(err) => return err.to_compile_error().into(),
     };
 
-    match expand_page(page, function) {
+    match expand_page(&page, &function) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }
@@ -51,7 +51,7 @@ pub fn resolve_organization(args: TokenStream, input: TokenStream) -> TokenStrea
 
     match guards::expand_unit_guard(
         "laravel_rust_organization::resolve_organization",
-        quote!(::laravel_rust_organization::__ResolveOrganizationGuard),
+        &quote!(::laravel_rust_organization::__ResolveOrganizationGuard),
         args.into(),
         function,
     ) {
@@ -74,7 +74,7 @@ pub fn require_active_organization(args: TokenStream, input: TokenStream) -> Tok
 
     match guards::expand_unit_guard(
         "laravel_rust_organization::require_active_organization",
-        quote!(::laravel_rust_organization::__RequireActiveOrganizationGuard),
+        &quote!(::laravel_rust_organization::__RequireActiveOrganizationGuard),
         args.into(),
         function,
     ) {
@@ -213,7 +213,7 @@ fn parse_handler_fn(input: TokenStream, message: &str) -> syn::Result<ItemFn> {
     syn::parse::<ItemFn>(input).map_err(|err| syn::Error::new(err.span(), message))
 }
 
-fn expand_page(page: Ident, function: ItemFn) -> syn::Result<proc_macro2::TokenStream> {
+fn expand_page(page: &Ident, function: &ItemFn) -> syn::Result<proc_macro2::TokenStream> {
     let variant = match page.to_string().as_str() {
         "accept_invitation" => quote!(AcceptInvitation),
         _ => {
@@ -257,7 +257,7 @@ mod tests {
         let func: ItemFn =
             syn::parse_str("pub async fn show() -> &'static str { \"ok\" }").unwrap();
 
-        let expanded = expand_page(page, func).unwrap().to_string();
+        let expanded = expand_page(&page, &func).unwrap().to_string();
         assert!(expanded.contains("__PageKind :: AcceptInvitation"));
         assert!(expanded.contains("__inventory :: submit !"));
         assert!(expanded.contains("show"));
@@ -268,7 +268,7 @@ mod tests {
         let page: Ident = syn::parse_str("unknown_page").unwrap();
         let func: ItemFn = syn::parse_str("pub async fn show() {}").unwrap();
 
-        let err = expand_page(page, func).unwrap_err().to_string();
+        let err = expand_page(&page, &func).unwrap_err().to_string();
         assert!(
             err.contains("unknown organization page `unknown_page`"),
             "{err}"
@@ -286,7 +286,7 @@ mod tests {
         ] {
             let page: Ident = syn::parse_str("accept_invitation").unwrap();
             let func: ItemFn = syn::parse_str(source).unwrap();
-            let err = expand_page(page, func).unwrap_err().to_string();
+            let err = expand_page(&page, &func).unwrap_err().to_string();
             assert!(
                 err.contains("safe async function without generic parameters"),
                 "{err}"

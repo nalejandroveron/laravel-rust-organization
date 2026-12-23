@@ -55,6 +55,18 @@ jobs:
       - name: Run doc tests
         run: cargo test --workspace --doc
 
+  docs:
+    name: Docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build rustdoc without warnings
+        env:
+          RUSTDOCFLAGS: "-Dwarnings"
+        run: cargo doc --workspace --no-deps --features laravel-rust-organization/database-sqlite
+
   package:
     name: Package Verification
     runs-on: ubuntu-latest

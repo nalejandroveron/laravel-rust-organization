@@ -17,13 +17,21 @@ use sha2::{Digest, Sha256};
 /// [`InvitationCreated`](crate::events::InvitationCreated) to send their own mailable.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OrganizationInvitationEmail {
+    /// Primary key of the invitation record.
     pub invitation_id: Uuid,
+    /// Primary key of the target organization.
     pub organization_id: Uuid,
+    /// Display name of the target organization.
     pub organization_name: String,
+    /// Unique slug of the target organization.
     pub organization_slug: String,
+    /// Normalized recipient email address.
     pub email: String,
+    /// Role(s) offered to the recipient upon acceptance.
     pub role: String,
+    /// Email address of the member who sent the invitation.
     pub inviter_email: String,
+    /// Optional display name of the inviter.
     pub inviter_name: Option<String>,
     /// Plaintext invitation acceptance secret (never stored in the database).
     pub token: String,
@@ -31,6 +39,7 @@ pub struct OrganizationInvitationEmail {
     /// `#[laravel_rust_organization::page(accept_invitation)]` or overridden via
     /// `OrganizationRegistry::invitation_url(...)` (if configured).
     pub url: Option<String>,
+    /// Invitation lifetime in whole hours.
     pub expires_in_hours: u64,
 }
 
