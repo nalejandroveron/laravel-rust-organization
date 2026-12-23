@@ -14,7 +14,7 @@ Add `laravel-rust-organization` to your `Cargo.toml` (requires Rust 1.99+ and `l
 
 ```toml
 [dependencies]
-laravel-rust-organization = "0.6.0"
+laravel-rust-organization = "0.7.0"
 ```
 
 Depends on `laravel-rust` with `default-features = false` (enabling only `database`), so your application chooses its own database driver and template/frontend stack.
