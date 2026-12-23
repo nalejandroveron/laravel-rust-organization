@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-organization"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "inventory",
  "laravel-rust",
@@ -2161,7 +2161,7 @@ dependencies = [
 
 [[package]]
 name = "laravel-rust-organization-macros"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "proc-macro2",
  "quote",
